@@ -59,6 +59,14 @@ final class AppModel: ObservableObject {
     @Published var micLevel: Float = 0
     @Published var lastError: String = ""
 
+    // In-app brain (local mode)
+    @Published var brainMode: String { didSet { UserDefaults.standard.set(brainMode, forKey: "ff.brainMode") } }
+    @Published var llmBaseURL: String { didSet { UserDefaults.standard.set(llmBaseURL, forKey: "ff.llm.url") } }
+    @Published var llmModel: String { didSet { UserDefaults.standard.set(llmModel, forKey: "ff.llm.model") } }
+    @Published var llmKey: String { didSet { UserDefaults.standard.set(llmKey, forKey: "ff.llm.key") } }
+    @Published var localBusy: Bool = false
+    private var localHistory: [LocalTurn] = []
+
     // Screen preview
     @Published var preview: UIImage?
     @Published var previewAspect: CGSize = CGSize(width: 390, height: 844)
@@ -81,6 +89,10 @@ final class AppModel: ObservableObject {
         urlText = d.string(forKey: "ff.url") ?? "ws://127.0.0.1:8765/v1/session"
         tokenText = d.string(forKey: "ff.token") ?? ""
         ttsOn = d.object(forKey: "ff.tts") == nil ? true : d.bool(forKey: "ff.tts")
+        brainMode = d.string(forKey: "ff.brainMode") ?? "remote"
+        llmBaseURL = d.string(forKey: "ff.llm.url") ?? "https://api.openai.com/v1"
+        llmModel = d.string(forKey: "ff.llm.model") ?? "gpt-4o-mini"
+        llmKey = d.string(forKey: "ff.llm.key") ?? ""
 
         socket.onOpen = { [weak self] in self?.didOpen() }
         socket.onClosed = { [weak self] why in self?.didClose(why) }
@@ -95,6 +107,14 @@ final class AppModel: ObservableObject {
     // MARK: - Connection
 
     func connect() {
+        if brainMode == "local" {
+            lastError = ""
+            phase = .ready
+            brainName = "本机 Brain"
+            brainModel = llmModel
+            modeName = "guide"
+            return
+        }
         guard let url = URL(string: urlText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             phase = .failed("无效的 Brain 地址")
             return
@@ -108,6 +128,7 @@ final class AppModel: ObservableObject {
         if mic.running { mic.stop() }
         micOn = false
         socket.close()
+        localBusy = false
         phase = .offline
     }
 
@@ -152,10 +173,70 @@ final class AppModel: ObservableObject {
         guard !text.isEmpty else { return }
         draft = ""
         feed.append(FeedItem(kind: .user, text: text))
+        if brainMode == "local" {
+            askLocal(text)
+            return
+        }
         send("input.text.append", ["text": .string(text)])
     }
 
+    // MARK: - In-app brain
+
+    private func askLocal(_ text: String) {
+        guard !localBusy else { lastError = "上一条还在生成，稍等…"; return }
+        let cfg = LocalBrainConfig(baseURL: llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   model: llmModel.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   apiKey: llmKey.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !cfg.baseURL.isEmpty, !cfg.model.isEmpty else {
+            lastError = "请先在设置里填写本机 Brain 的接口地址和模型"
+            return
+        }
+        localBusy = true
+        lastError = ""
+        let img = preview?.jpegData(compressionQuality: 0.72)
+        let canvas = previewAspect
+        let hist = localHistory
+        Task { @MainActor in
+            do {
+                let reply = try await LocalBrain.shared.chat(config: cfg, history: hist, userText: text, image: img, canvas: canvas)
+                localBusy = false
+                localHistory.append(LocalTurn(role: "user", text: text))
+                if !reply.say.isEmpty {
+                    localHistory.append(LocalTurn(role: "assistant", text: reply.say))
+                }
+                if localHistory.count > 24 { localHistory.removeFirst(localHistory.count - 24) }
+                if !reply.say.isEmpty {
+                    feed.append(FeedItem(kind: .assistant, text: reply.say))
+                    speak(reply.say)
+                }
+                if !reply.draw.isEmpty { applyLocalDraw(reply.draw) }
+            } catch {
+                localBusy = false
+                lastError = "本机 Brain 出错：\(error.localizedDescription)"
+                feed.append(FeedItem(kind: .system, text: lastError))
+            }
+        }
+    }
+
+    private func applyLocalDraw(_ lines: [String]) {
+        ink.shapes.removeAll()
+        inkCreated = Date()
+        var acted: [String] = []
+        for line in lines {
+            if InkParser.apply(line, to: &ink) {
+                acted.append(line)
+                guideSteps.append(line)
+            }
+        }
+        bumpInk()
+        overlayNotice = acted.isEmpty ? "" : "标注 \(acted.count)"
+    }
+
     func toggleMic() {
+        if brainMode == "local" {
+            lastError = "本机模式请用文字输入（键盘上的听写键可用）"
+            return
+        }
         if mic.running {
             stopLive()
         } else {

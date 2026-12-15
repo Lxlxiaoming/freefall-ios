@@ -26,6 +26,37 @@
 
 内置 Brain 复刻了上游 brain 的输出契约：模型只回一个 JSON `{"say": "...", "draw": [...]}`，`draw` 用协议同一套绘制指令（box/highlight/circle/ellipse/arrow/line/underline/pen/label），App 直接把标注叠在画面上；`say` 走对话气泡 + 朗读。画布坐标空间 = 屏幕预览像素尺寸，会作为提示词的一部分告诉模型。
 
+## 全系统自动化（Poki 原理，1.2.0 新增）
+
+引导共 7 步（首次启动自动进入，设置里可「重新运行引导」）：
+开发者模式 → 本地连接 → 本地连接快捷指令 → 配对 → UI 自动化 → 后台运行 → 连接模型。
+
+实现原理与 [Poki](https://github.com/JosssphZhou/poki) 一致的分层：
+1. **开发者模式**：iOS 的 Developer Mode 打开后，才允许本机调试通道与自动化。
+2. **本地连接**：用 LocalDevVPN 之类的回环隧道把 10.7.0.1 映射到 iPhone 本机，让 App 能访问本机开发者服务（配对服务 / UI 自动化服务）。
+3. **本地连接快捷指令**：把「开启回环」做成快捷指令，一键拉起。
+4. **配对**：控制器与这台 iPhone 之间建立配对信任（Poki 的启动器会自动完成，本 App 直接复用同一台机器上已配对的自动化端点）。
+5. **UI 自动化**：检测 WebDriverAgent 兼容端点（默认 `http://127.0.0.1:8100`，可在引导/设置里修改），端点就绪后顶部徽标从 `GUIDE` 变成 `AGENT`。
+6. **后台运行**：静音音频保活（AVAudioSession playback + 循环静音播放 + 后台任务续期），切到别的 App 时代理不会停。
+7. **连接模型**：OpenAI 兼容 Chat Completions 接口 + 模型 + Key。
+
+### AGENT 模式（全系统操作）
+
+当自动化端点在线时，本机 Brain 会进入 agent 循环（最多 12 步）：
+
+1. `GET /screenshot` 取整屏截图 → 压成 JPEG 发给模型（带归一化 0-1000 坐标系说明）。
+2. 模型返回 `tool_calls`，App 通过 WDA 端点执行：
+   - `tap(x,y)` → `POST /wda/tap/0`
+   - `swipe(x1,y1,x2,y2,duration)` → `POST /wda/dragfromtoforduration`
+   - `type_text(text)` → `POST /wda/keys`
+   - `press_button(name)` → `POST /wda/pressButton`（如 home）
+   - `wait(seconds)`、`done()`
+3. 执行结果作为 `tool` 消息回填，再截下一张屏幕继续，直到模型给出最终回答或调用 `done`。
+
+### 语音输入
+
+本机模式下点麦克风会走系统语音识别（SFSpeechRecognizer，zh-CN）：实时显示听写内容，说话结束自动把文字交给 AI（有自动化端点时走 AGENT 循环，否则走普通对话）。文字输入同样可用。
+
 ## 构建
 
 ```bash
@@ -49,11 +80,12 @@ Freefall/
   App/      FreefallApp.swift, AppModel.swift
   Core/     JSONValue.swift, MediaFrame.swift（来自上游 FreefallCore）, Wire.swift
   Net/      BrainSocket.swift（URLSessionWebSocketTask）
-  Audio/    AudioIO.swift（MicCapture, VoicePlayer, Speaker）
+  Audio/    AudioIO.swift、SpeechInput.swift（语音识别）（MicCapture, VoicePlayer, Speaker）
   Capture/  ScreenFeed.swift（ReplayKit）
-  Brain/    LocalBrain.swift（内置 Brain：OpenAI 兼容 Chat Completions + 绘制指令）
+  Brain/    LocalBrain.swift（内置 Brain）、AgentBrain.swift（AGENT 工具循环）
+  Automation/ WDAClient.swift（自动化端点 HTTP）、KeepAlive.swift（后台保活）
   Ink/      InkParser.swift
-  UI/       RootView.swift, FeedRow.swift, InkCanvas.swift, SettingsView.swift
+  UI/       RootView.swift、SetupWizardView.swift（7 步引导）, FeedRow.swift, InkCanvas.swift, SettingsView.swift
 ```
 
 ## 说明 / 限制

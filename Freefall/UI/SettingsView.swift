@@ -56,6 +56,21 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("系统自动化") {
+                    TextField("自动化端点（WDA），默认 http://127.0.0.1:8100", text: $model.wdaBase)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    HStack {
+                        Text(model.wdaInfo.isEmpty ? "尚未检测" : model.wdaInfo)
+                            .font(.footnote)
+                            .foregroundStyle(model.wdaOnline ? .green : .secondary)
+                        Spacer()
+                        Button("检测") { model.checkWDA() }
+                    }
+                    Toggle("后台保活（静音音频）", isOn: $model.keepAliveOn)
+                    Button("重新运行引导") { model.setupDone = false; dismiss() }
+                }
                 Section("语音与朗读") {
                     Toggle("朗读回复（系统 TTS）", isOn: $model.ttsOn)
                 }

@@ -49,6 +49,7 @@ final class AppModel: ObservableObject {
     @Published var task: TaskInfo?
     @Published var confirm: ConfirmPrompt?
     @Published var overlayNotice: String = ""
+    @Published var guideSteps: [String] = []
     @Published var ink = InkScene()
     @Published var inkTick: Int = 0
 
@@ -265,7 +266,9 @@ final class AppModel: ObservableObject {
             if role == "user" { liveUser = text } else { liveAgent = text }
             if final { flushAnswered(role: role) }
         case "live.activity":
-            if let what = d["what"]?.string { overlayNotice = what }
+            if let active = d["active"]?.bool {
+                overlayNotice = active ? "在听…" : ""
+            }
         case "task.updated":
             let title = d["title"]?.string ?? ""
             let state = d["state"]?.string ?? ""
@@ -278,8 +281,8 @@ final class AppModel: ObservableObject {
         case "confirm.request":
             confirm = ConfirmPrompt(
                 id: d["confirm_id"]?.string ?? d["id"]?.string ?? "",
-                title: d["title"]?.string ?? d["question"]?.string ?? "需要确认",
-                detail: d["detail"]?.string ?? d["summary"]?.string ?? ""
+                title: d["summary"]?.string ?? d["title"]?.string ?? "需要确认",
+                detail: d["detail"]?.string ?? ""
             )
         case "computer.commands":
             handleCommands(d)
@@ -318,12 +321,14 @@ final class AppModel: ObservableObject {
                     "observed": ["via": "overlay", "at": .number(now)],
                 ])
                 drawHit = true
+                guideSteps.append(line)
             } else {
                 results.append([
                     "cmd_id": .string(cmdId), "ok": false, "at": .number(now),
                     "error": .string("guide_only: iOS 客户端不会注入系统输入"),
                 ])
                 acted.append(line)
+                guideSteps.append(line)
             }
         }
         if drawHit { bumpInk() }
@@ -376,6 +381,7 @@ final class AppModel: ObservableObject {
         liveUser = ""
         liveAgent = ""
         overlayNotice = ""
+        guideSteps.removeAll()
         ink.shapes.removeAll()
         bumpInk()
     }

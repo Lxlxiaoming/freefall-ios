@@ -18,6 +18,9 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
+        .fullScreenCover(isPresented: Binding(get: { !model.setupDone }, set: { _ in })) {
+            SetupWizardView().environmentObject(model)
+        }
     }
 
     // MARK: header
@@ -34,11 +37,11 @@ struct RootView: View {
                     .lineLimit(1)
             }
             Spacer()
-            Text("GUIDE")
+            Text(model.wdaOnline ? "AGENT" : "GUIDE")
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .padding(.horizontal, 7).padding(.vertical, 3)
-                .background(Color.cyan.opacity(0.18))
-                .foregroundStyle(.cyan)
+                .background((model.wdaOnline ? Color.orange : Color.cyan).opacity(0.18))
+                .foregroundStyle(model.wdaOnline ? .orange : .cyan)
                 .clipShape(Capsule())
             Button { showSettings = true } label: {
                 Image(systemName: "gearshape").font(.system(size: 18))
@@ -61,7 +64,9 @@ struct RootView: View {
 
     private var subtitle: String {
         switch model.phase {
-        case .ready: return model.localBusy ? "本机 Brain 生成中…" : (model.brainModel.isEmpty ? "已连接" : "已连接 · \(model.brainModel)")
+        case .ready:
+            if model.speechOn { return model.speechPartial.isEmpty ? "正在听…" : "正在听：\(model.speechPartial)" }
+            return model.localBusy ? "本机 Brain 生成中…" : (model.brainModel.isEmpty ? "已连接" : "已连接 · \(model.brainModel)")
         case .connecting: return "连接中…"
         case .failed(let why): return "失败：\(why)"
         case .offline: return "未连接"
@@ -97,7 +102,7 @@ extension RootView {
     private var emptyHint: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Freefall for iOS").font(.system(size: 22, weight: .bold))
-            Text("iPhone 端的 Freefall 客户端（guide 模式）。\n连接 macOS 上的 Freefall brain 后，可以语音或打字提问；Freefall 会把答案说出来，并在屏幕上圈画指引。iOS 不允许 App 代替你点击其他 App，所以这里只解释 + 标注，不会真的去点。")
+            Text("iPhone 端的 Freefall 客户端。\n连接模型后可以打字或语音提问。若已按引导开启系统自动化（顶部显示 AGENT），AI 会看整个屏幕并直接替你点按、滑动、打字；否则为 GUIDE 模式，只回答并在画面上标注。")
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
             if model.phase != .ready {

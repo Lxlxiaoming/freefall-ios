@@ -26,7 +26,7 @@ final class AgentBrain {
             fn("press_button", "按系统按键：home 回桌面，volumeUp，volumeDown，lock", ["name": ["type": "string", "enum": ["home", "volumeUp", "volumeDown", "lock"]]], ["name"]),
             fn("open_app", "按 bundle id 打开一个 App（如 com.apple.mobilesafari、com.tencent.mm）", ["bundle_id": ["type": "string"]], ["bundle_id"]),
             fn("wait", "等待若干秒（页面加载）", ["seconds": ["type": "number"]], ["seconds"]),
-            fn("done", "任务完成或需要用户接手时调用，然后结束", [], []),
+            fn("done", "任务完成或需要用户接手时调用，然后结束", [:], []),
         ]
     }
 

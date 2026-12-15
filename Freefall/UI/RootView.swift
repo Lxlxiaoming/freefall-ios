@@ -61,7 +61,7 @@ struct RootView: View {
 
     private var subtitle: String {
         switch model.phase {
-        case .ready: return model.brainModel.isEmpty ? "已连接" : "已连接 · \(model.brainModel)"
+        case .ready: return model.localBusy ? "本机 Brain 生成中…" : (model.brainModel.isEmpty ? "已连接" : "已连接 · \(model.brainModel)")
         case .connecting: return "连接中…"
         case .failed(let why): return "失败：\(why)"
         case .offline: return "未连接"

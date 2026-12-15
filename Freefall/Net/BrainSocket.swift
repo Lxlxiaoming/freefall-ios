@@ -123,7 +123,7 @@ extension BrainSocket: URLSessionWebSocketDelegate {
                                 reason: Data?) {
         let why = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
         Task { @MainActor in
-            guard let self = self, !self.closed else { return }
+            guard !self.closed else { return }
             self.closed = true
             self.onClosed?("closed \(closeCode.rawValue) \(why)".trimmingCharacters(in: .whitespaces))
         }
@@ -133,7 +133,7 @@ extension BrainSocket: URLSessionWebSocketDelegate {
         guard let error else { return }
         let msg = error.localizedDescription
         Task { @MainActor in
-            guard let self = self, !self.closed else { return }
+            guard !self.closed else { return }
             self.closed = true
             self.onClosed?(msg)
         }

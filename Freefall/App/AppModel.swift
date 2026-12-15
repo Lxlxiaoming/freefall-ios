@@ -67,6 +67,23 @@ final class AppModel: ObservableObject {
     @Published var localBusy: Bool = false
     private var localHistory: [LocalTurn] = []
 
+    // Setup wizard + system automation (Poki-style)
+    @Published var setupDone: Bool { didSet { UserDefaults.standard.set(setupDone, forKey: "ff.setupDone") } }
+    @Published var wdaBase: String { didSet { UserDefaults.standard.set(wdaBase, forKey: "ff.wda.url") } }
+    @Published var wdaOnline: Bool = false
+    @Published var wdaInfo: String = ""
+    @Published var speechOn: Bool = false
+    @Published var speechPartial: String = ""
+    @Published var keepAliveOn: Bool {
+        didSet {
+            UserDefaults.standard.set(keepAliveOn, forKey: "ff.keepAlive")
+            if keepAliveOn != oldValue {
+                if keepAliveOn { KeepAlive.shared.start() } else { KeepAlive.shared.stop() }
+            }
+        }
+    }
+    private let speech = SpeechInput()
+
     // Screen preview
     @Published var preview: UIImage?
     @Published var previewAspect: CGSize = CGSize(width: 390, height: 844)
@@ -93,6 +110,22 @@ final class AppModel: ObservableObject {
         llmBaseURL = d.string(forKey: "ff.llm.url") ?? "https://api.openai.com/v1"
         llmModel = d.string(forKey: "ff.llm.model") ?? "gpt-4o-mini"
         llmKey = d.string(forKey: "ff.llm.key") ?? ""
+        setupDone = d.bool(forKey: "ff.setupDone")
+        wdaBase = d.string(forKey: "ff.wda.url") ?? "http://127.0.0.1:8100"
+        keepAliveOn = d.bool(forKey: "ff.keepAlive")
+        speech.onPartial = { [weak self] t in self?.speechPartial = t }
+        speech.onRunning = { [weak self] on in
+            self?.speechOn = on
+            if !on { self?.speechPartial = "" }
+        }
+        speech.onFinal = { [weak self] text in
+            guard let self = self else { return }
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { return }
+            self.feed.append(FeedItem(kind: .user, text: t))
+            if self.wdaOnline { self.runAgent(t) } else { self.askLocal(t) }
+        }
+        if keepAliveOn { KeepAlive.shared.start() }
 
         socket.onOpen = { [weak self] in self?.didOpen() }
         socket.onClosed = { [weak self] why in self?.didClose(why) }
@@ -175,7 +208,7 @@ final class AppModel: ObservableObject {
         draft = ""
         feed.append(FeedItem(kind: .user, text: text))
         if brainMode == "local" {
-            askLocal(text)
+            if wdaOnline { runAgent(text) } else { askLocal(text) }
             return
         }
         send("input.text.append", ["text": .string(text)])
@@ -235,7 +268,13 @@ final class AppModel: ObservableObject {
 
     func toggleMic() {
         if brainMode == "local" {
-            lastError = "本机模式请用文字输入（键盘上的听写键可用）"
+            if speech.running {
+                speech.stop()
+            } else {
+                lastError = ""
+                speechPartial = ""
+                speech.start()
+            }
             return
         }
         if mic.running {
@@ -456,6 +495,79 @@ final class AppModel: ObservableObject {
         u.voice = AVSpeechSynthesisVoice(language: "zh-CN")
         u.rate = 0.52
         speaker.speak(u)
+    }
+
+
+    // MARK: - System automation (WDA-driven agent loop)
+
+    func checkWDA() {
+        let base = wdaBase
+        wdaInfo = "检测中…"
+        Task { @MainActor in
+            let st = await WDAClient(baseURL: base).status()
+            wdaOnline = st.ok
+            wdaInfo = st.info
+        }
+    }
+
+    private func runAgent(_ text: String) {
+        guard !localBusy else { lastError = "上一条还在执行，稍等…"; return }
+        let cfg = LocalBrainConfig(baseURL: llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   model: llmModel.trimmingCharacters(in: .whitespacesAndNewlines),
+                                   apiKey: llmKey.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !cfg.baseURL.isEmpty, !cfg.model.isEmpty else {
+            lastError = "请先填模型接口地址和模型名"
+            return
+        }
+        localBusy = true
+        lastError = ""
+        let wda = WDAClient(baseURL: wdaBase)
+        let screen = UIScreen.main.bounds.size
+        let hist = localHistory
+        Task { @MainActor in
+            var messages: [[String: Any]] = [["role": "system", "content": AgentBrain.systemPrompt()]]
+            for t in hist.suffix(8) { messages.append(["role": t.role, "content": t.text]) }
+            messages.append(["role": "user", "content": text])
+            var finalSay = ""
+            do {
+                for step in 0..<12 {
+                    let png = try await wda.screenshot()
+                    guard let jpg = AgentBrain.shrink(png) else { throw WDError.message("截图解码失败") }
+                    let b64 = jpg.base64EncodedString()
+                    let textPart: [String: Any] = ["type": "text", "text": "第 \(step + 1) 步 · 当前屏幕截图（屏幕 \(Int(screen.width))×\(Int(screen.height)) pt）"]
+                    let imgPart: [String: Any] = ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(b64)"]]
+                    messages.append(["role": "user", "content": [textPart, imgPart]])
+                    let msg = try await AgentBrain.complete(config: cfg, messages: messages)
+                    if let c = msg["content"] as? String, !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        finalSay = c
+                        feed.append(FeedItem(kind: .assistant, text: c))
+                        speak(c)
+                    }
+                    guard let calls = msg["tool_calls"] as? [[String: Any]], !calls.isEmpty else { break }
+                    let assistant: [String: Any] = ["role": "assistant", "content": msg["content"] ?? NSNull(), "tool_calls": calls]
+                    messages.append(assistant)
+                    var finished = false
+                    for c in calls {
+                        let id = c["id"] as? String ?? ""
+                        let fn = c["function"] as? [String: Any] ?? [:]
+                        let name = fn["name"] as? String ?? ""
+                        let args = fn["arguments"] as? String ?? "{}"
+                        let result = await AgentBrain.execute(name: name, argsJSON: args, wda: wda, screen: screen)
+                        messages.append(["role": "tool", "tool_call_id": id, "content": result])
+                        if name == "done" { finished = true }
+                    }
+                    if finished { break }
+                }
+                localBusy = false
+                localHistory.append(LocalTurn(role: "user", text: text))
+                if !finalSay.isEmpty { localHistory.append(LocalTurn(role: "assistant", text: finalSay)) }
+                if localHistory.count > 24 { localHistory.removeFirst(localHistory.count - 24) }
+            } catch {
+                localBusy = false
+                lastError = "自动化出错：\(error.localizedDescription)"
+                feed.append(FeedItem(kind: .system, text: lastError))
+            }
+        }
     }
 
     func clearFeed() {

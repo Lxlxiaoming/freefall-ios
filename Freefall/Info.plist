@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.1</string>
+	<string>1.2.0</string>
 	<key>CFBundleVersion</key>
 	<string>2</string>
 	<key>LSRequiresIPhoneOS</key>
@@ -33,6 +33,8 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Freefall 使用语音识别，把你说的话转成文字交给 AI。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Freefall 需要使用麦克风，把语音实时发送给你自己的 Freefall Brain。</string>
 	<key>NSLocalNetworkUsageDescription</key>

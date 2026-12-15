@@ -26,7 +26,7 @@ final class ScreenFeed {
         rec.isMicrophoneEnabled = false
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             rec.startCapture { [weak self] sample, type, _ in
-                guard type == .video, let sample else { return }
+                guard type == .video else { return }
                 Task { @MainActor [weak self] in self?.process(sample) }
             } completionHandler: { err in
                 if let err {

@@ -59,12 +59,31 @@ final class WDAClient {
         do {
             let v = try await send("GET", "/status")
             let d = v as? [String: Any] ?? [:]
-            let ready = d["ready"] as? Bool ?? false
+            let ready = (d["ready"] as? Bool) ?? ((d["state"] as? String) == "success")
             let osv = (d["os"] as? [String: Any])?["version"] as? String ?? ""
-            return (ready, ready ? "自动化已就绪 · iOS \(osv)" : "自动化未就绪")
+            if ready { return (true, osv.isEmpty ? "自动化已就绪（WDA 在线）" : "自动化已就绪 · iOS \(osv)") }
+            let msg = (d["message"] as? String) ?? (d["state"] as? String) ?? ""
+            return (false, "端点在线但未就绪\(msg.isEmpty ? "" : "：" + msg)")
         } catch {
-            return (false, error.localizedDescription)
+            return (false, Self.friendly(error, baseURL: baseURL))
         }
+    }
+
+    static func friendly(_ error: Error, baseURL: String) -> String {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost:
+                return "无法连接 \(baseURL)：自动化服务（WDA Runner）没有在运行。\n解决：装好 Poki 并按它的引导把 Runner 启动起来（它监听 8100 并负责保活），再回来点「检测」。"
+            case NSURLErrorNotConnectedToInternet:
+                return "网络不可用"
+            case NSURLErrorAppTransportSecurityRequiresSecureConnection:
+                return "被 ATS 拦截：请使用 http://127.0.0.1:8100"
+            default:
+                break
+            }
+        }
+        return error.localizedDescription
     }
 
     func screenshot() async throws -> Data {
@@ -77,7 +96,11 @@ final class WDAClient {
     }
 
     func tap(x: Double, y: Double) async throws {
-        _ = try await send("POST", "/wda/tap/0", ["x": x, "y": y])
+        do {
+            _ = try await send("POST", "/wda/tap", ["x": x, "y": y])
+        } catch {
+            _ = try await send("POST", "/wda/tap/0", ["x": x, "y": y])
+        }
     }
 
     func typeText(_ text: String) async throws {

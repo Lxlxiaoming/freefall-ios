@@ -109,6 +109,7 @@ final class AppModel: ObservableObject {
     func connect() {
         if brainMode == "local" {
             lastError = ""
+            disconnect()
             phase = .ready
             brainName = "本机 Brain"
             brainModel = llmModel
@@ -142,7 +143,7 @@ final class AppModel: ObservableObject {
             "origin": [0, 0],
         ]
         let data: JSONValue = [
-            "client": "freefall-ios/1.0.0",
+            "client": "freefall-ios/1.0.1",
             "mode": .string(modeName),
             "modes": ["guide"],
             "capture": "screen",

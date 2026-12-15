@@ -7,21 +7,57 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Freefall Brain") {
-                    TextField("ws://192.168.1.10:8765/v1/session", text: $model.urlText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    SecureField("访问令牌（可选，Bearer）", text: $model.tokenText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button(model.phase == .ready ? "重新连接" : "连接") {
-                        model.connect()
-                        dismiss()
+                Section("Brain 来源") {
+                    Picker("运行位置", selection: $model.brainMode) {
+                        Text("本机 Brain（内置）").tag("local")
+                        Text("远程 Brain（WebSocket）").tag("remote")
+                    }
+                    .pickerStyle(.segmented)
+
+                    if model.brainMode == "local" {
+                        Text("大脑直接运行在 App 里：用自己的 OpenAI 兼容接口（Chat Completions）做对话 + 看屏幕 + 画标注，不需要电脑上的 brain 服务。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Text("连接到电脑上运行的 Freefall brain（ws://…:8765/v1/session）。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+
+                if model.brainMode == "local" {
+                    Section("本机 Brain 模型") {
+                        TextField("https://api.openai.com/v1", text: $model.llmBaseURL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        TextField("模型名，如 gpt-4o-mini / qwen-vl-plus", text: $model.llmModel)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("API Key", text: $model.llmKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("保存并启用本机 Brain") {
+                            model.connect()
+                            dismiss()
+                        }
+                    }
+                } else {
+                    Section("远程 Brain") {
+                        TextField("ws://192.168.1.10:8765/v1/session", text: $model.urlText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        SecureField("访问令牌（可选，Bearer）", text: $model.tokenText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button(model.phase == .ready ? "重新连接" : "连接") {
+                            model.connect()
+                            dismiss()
+                        }
+                    }
+                }
+
                 Section("语音与朗读") {
-                    Toggle("朗读回复（系统 TTS 兜底）", isOn: $model.ttsOn)
+                    Toggle("朗读回复（系统 TTS）", isOn: $model.ttsOn)
                 }
                 Section("当前会话") {
                     LabeledContent("状态", value: statusText)
@@ -34,8 +70,15 @@ struct SettingsView: View {
                     Button("断开连接", role: .destructive) { model.disconnect() }
                 }
                 Section("关于") {
-                    Text("Freefall for iOS 1.0.0 · 第三方 iOS 客户端，按 Freefall v1 协议（protocol/freefall-protocol.v1.json）实现，与上游 Freefall 项目无隶属关系。")
+                    Text("Freefall for iOS 1.0.1 · 第三方 iOS 客户端 + 内置本机 Brain，按 Freefall v1 协议实现，与上游 Freefall 项目无隶属关系。")
                         .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .onChange(of: model.brainMode) { newMode in
+                if newMode == "local" {
+                    model.connect()
+                } else {
+                    model.disconnect()
                 }
             }
             .navigationTitle("设置")
@@ -47,7 +90,7 @@ struct SettingsView: View {
         switch model.phase {
         case .offline: return "未连接"
         case .connecting: return "连接中"
-        case .ready: return "已连接"
+        case .ready: return model.brainMode == "local" ? "本机 Brain 就绪" : "已连接"
         case .failed(let e): return "失败：\(e)"
         }
     }

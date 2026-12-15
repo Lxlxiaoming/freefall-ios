@@ -147,6 +147,7 @@ final class AppModel: ObservableObject {
             brainName = "本机 Brain"
             brainModel = llmModel
             modeName = "guide"
+            checkWDA()
             return
         }
         guard let url = URL(string: urlText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
@@ -503,6 +504,18 @@ final class AppModel: ObservableObject {
     func checkWDA() {
         let base = wdaBase
         wdaInfo = "检测中…"
+        Task { @MainActor in
+            let st = await WDAClient(baseURL: base).status()
+            wdaOnline = st.ok
+            wdaInfo = st.info
+        }
+    }
+
+    /// Re-probe the automation endpoint when the app returns to the foreground.
+    func autoCheckWDA() {
+        guard brainMode == "local", !wdaBase.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        if wdaOnline { return }
+        let base = wdaBase
         Task { @MainActor in
             let st = await WDAClient(baseURL: base).status()
             wdaOnline = st.ok

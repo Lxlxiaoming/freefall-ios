@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject var model: AppModel
     @State private var showSettings = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -20,6 +21,9 @@ struct RootView: View {
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(model) }
         .fullScreenCover(isPresented: Binding(get: { !model.setupDone }, set: { _ in })) {
             SetupWizardView().environmentObject(model)
+        }
+        .onChange(of: scenePhase) { ph in
+            if ph == .active { model.autoCheckWDA() }
         }
     }
 

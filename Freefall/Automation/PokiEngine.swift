@@ -27,7 +27,7 @@ struct RunnerStatusInfo: Equatable {
 struct LauncherConfig {
     var deviceAddress: String = "10.7.0.1"
     var pairingFile: String = ""
-    var hostName: String = "Freefall"
+    var hostName: String = "Nova"
     var ddiDir: String = ""
     var runnerBundle: String? = nil
     var inProcess: Bool = true
@@ -158,7 +158,7 @@ final class PokiPairing: NSObject, NetServiceDelegate {
     private func handleEvent(_ d: [String: Any]) {
         guard (d["event"] as? String) == "advertise" else { return }
         let type = (d["service_type"] as? String) ?? "_remotepairing-pairable-host._tcp"
-        let instance = (d["instance"] as? String) ?? "Freefall"
+        let instance = (d["instance"] as? String) ?? "Nova"
         let port = Int32((d["port"] as? Int) ?? 0)
         advertised?.stop()
         let svc = NetService(domain: "local.", type: type + ".", name: instance, port: port)

@@ -34,7 +34,7 @@ struct SetupWizardView: View {
         WizardStep(icon: "hand.tap.fill", title: "UI 自动化",
                    lead: "读屏、点按、打字、滑动全靠它。内置的启动器会完成配对和开发者镜像（DDI）挂载，让 iPhone 具备自动化能力。",
                    bullets: ["① 先确认：连上 Wi‑Fi、设置 → 隐私与安全性 → 开发者模式 已开启、LocalDevVPN 已连接；再点「配对这台 iPhone」，允许「本地网络」权限",
-                             "系统会跳到设置 App：进入 设置 → 隐私与安全性 → 开发者模式 → 「与 Freefall 配对」，输入 App 屏幕（或通知）上显示的 PIN",
+                             "系统会跳到设置 App：进入 设置 → 隐私与安全性 → 开发者模式 → 「与 Nova 配对」，输入 App 屏幕（或通知）上显示的 PIN",
                              "② 点「启动自动化服务」，App 会自动下载并挂载 DDI（需要网络能访问 GitHub raw，失败可重试）",
                              "③ 启动完成后点「检测自动化服务」，状态变绿即为 AGENT 模式",
                              "如果显示「无法连接服务器」：说明自动化服务还没启动或配对失败，按 ①②③ 重试即可"],

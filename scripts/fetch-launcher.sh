@@ -2,7 +2,7 @@
 # Fetch the prebuilt Rust launcher staticlib (built by .github/workflows/build-launcher.yml).
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-V="$ROOT/FreefallIOS/Vendor"
+V="$ROOT/Vendor"
 mkdir -p "$V"
 if [ ! -f "$V/libpoki_launcher.a" ]; then
   curl -fsSL --retry 3 -o /tmp/libpoki_launcher.a.gz \

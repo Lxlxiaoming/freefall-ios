@@ -108,3 +108,12 @@ App 里的入口（设置 → 系统自动化，仅本机 Brain 模式）：
 
 仍需外部条件：手机上装有 WDA Runner（如 Poki Runner）才会有 127.0.0.1:8100 端点；
 或进一步移植 Poki 的 iOS 27 in-process 自动化（`InProcess.m` 等）后即可完全独立。
+
+## iOS 27 进程内自动化（1.4.0）
+
+移植了 Poki 的 in-process 自动化桥：`Native/InProcess.{h,m}`（PKInProcess，206 KB，动态调用 XCTest 私有框架完成截图/触控/输入/按键/启动 App）、`Native/RecoveredNative.{h,m}`、`Native/DuoDisplayMatch.h`，以及 Swift 侧 `Automation/ScreenDriver.swift`（`ScreenDriver` 协议 + `InProcessDriver`）。
+
+流程（设置 → 系统自动化）：
+1. 「① 配对这台 iPhone」→ 屏幕显示 PIN，在系统「设置 → 隐私与安全性 → 远程配对」选 Freefall 输入 PIN。
+2. 「② 启动自动化服务」→ App 下载 DDI，调 `poki_launcher`（`in_process=true`，只挂 DDI）→ 状态变 running 后自动调 `PKInProcess.shared().prepare()`（系统会弹 UI 自动化授权，点允许）。
+3. 就绪后顶部徽标变 `AGENT`，Agent 循环通过 `InProcessDriver` 直接在本进程内截图 / `tap` / `swipe` / `type_text` / `press_button` / `open_app`，不再依赖 8100 端口和外部 Runner。

@@ -65,7 +65,7 @@ struct SettingsView: View {
                     HStack {
                         Text(model.wdaInfo.isEmpty ? "尚未检测" : model.wdaInfo)
                             .font(.footnote)
-                            .foregroundStyle(model.wdaOnline ? .green : .secondary)
+                            .foregroundStyle(model.automationReady ? .green : .secondary)
                         Spacer()
                         Button("检测") { model.checkWDA() }
                     }

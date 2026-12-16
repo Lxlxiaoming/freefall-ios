@@ -611,6 +611,10 @@ final class AppModel: ObservableObject {
         if let u = URL(string: "App-prefs:") { UIApplication.shared.open(u) }
     }
 
+    func openAppSettingsPage() {
+        if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+    }
+
     func startAutomationLauncher() {
         guard brainMode == "local" else { return }
         if !FileManager.default.fileExists(atPath: pairingFileURL.path) {

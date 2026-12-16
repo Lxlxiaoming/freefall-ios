@@ -84,6 +84,14 @@ final class AppModel: ObservableObject {
     }
     private let speech = SpeechInput()
 
+    // On-device automation launcher (port of Poki's Rust launcher)
+    @Published var launcherState: String = "idle"
+    @Published var launcherDetail: String = ""
+    @Published var pairingOn: Bool = false
+    @Published var pairingPIN: String = ""
+    private let launcher = PokiLauncher()
+    private let pairer = PokiPairing()
+
     // Screen preview
     @Published var preview: UIImage?
     @Published var previewAspect: CGSize = CGSize(width: 390, height: 844)
@@ -512,6 +520,87 @@ final class AppModel: ObservableObject {
     }
 
     /// Re-probe the automation endpoint when the app returns to the foreground.
+    private var docsDir: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+    var pairingFileURL: URL { docsDir.appendingPathComponent("pairing.plist") }
+    var ddiDirURL: URL { docsDir.appendingPathComponent("ddi") }
+
+    func beginPairing() {
+        pairingPIN = ""
+        pairingOn = true
+        wdaInfo = "正在广播配对服务…"
+        pairer.onEvent = { [weak self] d in
+            guard let self = self else { return }
+            let ev = d["event"] as? String ?? ""
+            switch ev {
+            case "pin":
+                self.pairingPIN = d["pin"] as? String ?? ""
+                self.wdaInfo = "去「设置 → 隐私与安全性 → 远程配对」选 Freefall，输入下面的 PIN"
+            case "paired":
+                self.pairingOn = false
+                self.pairingPIN = ""
+                self.wdaInfo = "配对成功，配对文件已保存"
+            case "failed", "error":
+                self.pairingOn = false
+                self.pairingPIN = ""
+                self.wdaInfo = "配对失败：" + ((d["message"] as? String) ?? "未知错误")
+            default:
+                break
+            }
+        }
+        let ok = pairer.start(hostName: "Freefall", outPath: pairingFileURL.path,
+                              identityPath: docsDir.appendingPathComponent("pairing-host.key").path)
+        if !ok { pairingOn = false; wdaInfo = "配对服务启动失败" }
+    }
+
+    func cancelPairing() {
+        pairer.cancel()
+        pairingOn = false
+        pairingPIN = ""
+    }
+
+    func startAutomationLauncher() {
+        guard brainMode == "local" else { return }
+        if !FileManager.default.fileExists(atPath: pairingFileURL.path) {
+            wdaInfo = "还没有配对文件：先点「配对这台 iPhone」"
+            return
+        }
+        launcher.onEvent = { [weak self] st in
+            guard let self = self else { return }
+            self.launcherState = st.state
+            self.launcherDetail = st.detail
+            if st.isRunning { self.checkWDA() }
+            if st.isFailed && !st.fix.isEmpty { self.wdaInfo = st.fix }
+        }
+        Task { @MainActor in
+            do {
+                wdaInfo = "准备开发者镜像（DDI）…"
+                let msg = try await DeveloperDiskImage.ensure(in: self.ddiDirURL) { t in
+                    DispatchQueue.main.async { self.wdaInfo = t }
+                }
+                self.wdaInfo = msg
+                var cfg = LauncherConfig()
+                cfg.pairingFile = self.pairingFileURL.path
+                cfg.ddiDir = self.ddiDirURL.path
+                cfg.inProcess = true
+                if self.launcher.start(cfg) {
+                    self.launcherState = "starting"
+                    self.wdaInfo = "自动化服务启动中…"
+                } else {
+                    self.wdaInfo = "启动器创建失败"
+                }
+            } catch {
+                self.wdaInfo = "DDI 失败：" + error.localizedDescription
+            }
+        }
+    }
+
+    func stopAutomationLauncher() {
+        launcher.stopLauncher()
+        launcherState = "idle"
+        launcherDetail = ""
+        wdaInfo = "已停止自动化服务"
+    }
+
     func autoCheckWDA() {
         guard brainMode == "local", !wdaBase.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         if wdaOnline { return }

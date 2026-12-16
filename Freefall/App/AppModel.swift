@@ -574,14 +574,14 @@ final class AppModel: ObservableObject {
         Task { @MainActor in
             do {
                 wdaInfo = "准备开发者镜像（DDI）…"
-                let msg = try await DeveloperDiskImage.ensure(in: self.ddiDirURL) { t in
+                _ = try await DeveloperDiskImage.ensure(in: self.ddiDirURL) { t in
                     DispatchQueue.main.async { self.wdaInfo = t }
                 }
-                self.wdaInfo = msg
+                self.wdaInfo = "DDI 已就绪，正在启动自动化服务…"
                 var cfg = LauncherConfig()
                 cfg.pairingFile = self.pairingFileURL.path
                 cfg.ddiDir = self.ddiDirURL.path
-                cfg.inProcess = true
+                cfg.inProcess = false
                 if self.launcher.start(cfg) {
                     self.launcherState = "starting"
                     self.wdaInfo = "自动化服务启动中…"

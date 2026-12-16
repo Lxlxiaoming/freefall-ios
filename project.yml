@@ -30,5 +30,9 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         ENABLE_BITCODE: NO
         SWIFT_OBJC_BRIDGING_HEADER: Freefall/PokiBridge.h
-        HEADER_SEARCH_PATHS: "$(SRCROOT)/../native/launcher/include"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/native/launcher/include"
         OTHER_LDFLAGS: "-force_load $(SRCROOT)/Vendor/libpoki_launcher.a -lc++"
+    preBuildScripts:
+      - name: Fetch launcher staticlib
+        script: bash "$SRCROOT/scripts/fetch-launcher.sh"
+        basedOnDependencyAnalysis: false

@@ -115,11 +115,12 @@ final class PokiLauncher {
 
 // MARK: - Pairing (iOS 27 on-device pairing: advertise the pairable host + show the PIN)
 
-final class PokiPairing {
+final class PokiPairing: NSObject, NetServiceDelegate {
     private var handle: OpaquePointer?
     private var box: Unmanaged<CallbackBox>?
     private var advertised: NetService?
     var onEvent: (([String: Any]) -> Void)?
+    var onLog: ((String) -> Void)?
 
     private final class CallbackBox {
         let deliver: (String) -> Void
@@ -160,12 +161,14 @@ final class PokiPairing {
         let port = Int32((d["port"] as? Int) ?? 0)
         advertised?.stop()
         let svc = NetService(domain: "local.", type: type + ".", name: instance, port: port)
-        if let txt = d["txt"] as? [String: String], !txt.isEmpty {
-            let data = NetService.data(fromTXTRecord: txt.mapValues { Data($0.utf8) })
+        if let txt = d["txt"] as? [String: Any], !txt.isEmpty {
+            let data = NetService.data(fromTXTRecord: txt.mapValues { Data(String(describing: $0).utf8) })
             svc.setTXTRecord(data)
         }
+        svc.delegate = self
         svc.publish()
         advertised = svc
+        onLog?("广播 Bonjour: \(instance) \(type) 端口 \(port)")
     }
 
     func cancel() {
@@ -179,6 +182,28 @@ final class PokiPairing {
             b.release()
             box = nil
         }
+    }
+
+    func netServiceDidPublish(_ sender: NetService) {
+        onLog?("Bonjour 已发布：\(sender.name)")
+        onEvent?(["event": "published"])
+    }
+
+    func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
+        let code = errorDict["NSNetServicesErrorCode"]?.intValue ?? 0
+        let hint: String
+        switch code {
+        case -72001: hint = "名称冲突"
+        case -72003: hint = "无法分配端口"
+        case -72008: hint = "本地网络权限被拒绝或不可用（请到 设置→Freefall 打开「本地网络」）"
+        default: hint = "错误码 \(code)"
+        }
+        onLog?("Bonjour 发布失败：\(hint)")
+        onEvent?(["event": "failed", "detail": "Bonjour 发布失败：" + hint])
+    }
+
+    func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
+        onLog?("Bonjour 解析失败")
     }
 
     deinit {

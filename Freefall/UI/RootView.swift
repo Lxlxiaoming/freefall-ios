@@ -41,11 +41,11 @@ struct RootView: View {
                     .lineLimit(1)
             }
             Spacer()
-            Text(model.wdaOnline ? "AGENT" : "GUIDE")
+            Text(model.automationReady ? "AGENT" : "GUIDE")
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .padding(.horizontal, 7).padding(.vertical, 3)
-                .background((model.wdaOnline ? Color.orange : Color.cyan).opacity(0.18))
-                .foregroundStyle(model.wdaOnline ? .orange : .cyan)
+                .background((model.automationReady ? Color.orange : Color.cyan).opacity(0.18))
+                .foregroundStyle(model.automationReady ? .orange : .cyan)
                 .clipShape(Capsule())
             Button { showSettings = true } label: {
                 Image(systemName: "gearshape").font(.system(size: 18))

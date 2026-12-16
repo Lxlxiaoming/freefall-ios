@@ -71,6 +71,9 @@ final class AppModel: ObservableObject {
     @Published var setupDone: Bool { didSet { UserDefaults.standard.set(setupDone, forKey: "ff.setupDone") } }
     @Published var wdaBase: String { didSet { UserDefaults.standard.set(wdaBase, forKey: "ff.wda.url") } }
     @Published var wdaOnline: Bool = false
+    @Published var inProcessReady: Bool = false
+    var automationReady: Bool { inProcessReady || wdaOnline }
+    var usesInProcess: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 }
     @Published var wdaInfo: String = ""
     @Published var speechOn: Bool = false
     @Published var speechPartial: String = ""
@@ -131,7 +134,7 @@ final class AppModel: ObservableObject {
             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if t.isEmpty { return }
             self.feed.append(FeedItem(kind: .user, text: t))
-            if self.wdaOnline { self.runAgent(t) } else { self.askLocal(t) }
+            if self.automationReady { self.runAgent(t) } else { self.askLocal(t) }
         }
         if keepAliveOn { KeepAlive.shared.start() }
 
@@ -217,7 +220,7 @@ final class AppModel: ObservableObject {
         draft = ""
         feed.append(FeedItem(kind: .user, text: text))
         if brainMode == "local" {
-            if wdaOnline { runAgent(text) } else { askLocal(text) }
+            if automationReady { runAgent(text) } else { askLocal(text) }
             return
         }
         send("input.text.append", ["text": .string(text)])
@@ -568,7 +571,9 @@ final class AppModel: ObservableObject {
             guard let self = self else { return }
             self.launcherState = st.state
             self.launcherDetail = st.detail
-            if st.isRunning { self.checkWDA() }
+            if st.isRunning {
+                if self.usesInProcess { self.prepareInProcess() } else { self.checkWDA() }
+            }
             if st.isFailed && !st.fix.isEmpty { self.wdaInfo = st.fix }
         }
         Task { @MainActor in
@@ -581,7 +586,7 @@ final class AppModel: ObservableObject {
                 var cfg = LauncherConfig()
                 cfg.pairingFile = self.pairingFileURL.path
                 cfg.ddiDir = self.ddiDirURL.path
-                cfg.inProcess = false
+                cfg.inProcess = self.usesInProcess
                 if self.launcher.start(cfg) {
                     self.launcherState = "starting"
                     self.wdaInfo = "自动化服务启动中…"
@@ -594,10 +599,21 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func prepareInProcess() {
+        wdaInfo = "请求系统授权 UI 自动化…（若弹出提示请点允许）"
+        Task { @MainActor in
+            let r = await InProcessDriver.shared.prepare()
+            self.inProcessReady = r.ok
+            self.wdaInfo = r.info
+        }
+    }
+
     func stopAutomationLauncher() {
         launcher.stopLauncher()
         launcherState = "idle"
         launcherDetail = ""
+        inProcessReady = false
+        wdaOnline = false
         wdaInfo = "已停止自动化服务"
     }
 
@@ -623,7 +639,7 @@ final class AppModel: ObservableObject {
         }
         localBusy = true
         lastError = ""
-        let wda = WDAClient(baseURL: wdaBase)
+        let driver: ScreenDriver = inProcessReady ? InProcessDriver.shared : WDAClient(baseURL: wdaBase)
         let screen = UIScreen.main.bounds.size
         let hist = localHistory
         Task { @MainActor in
@@ -633,7 +649,7 @@ final class AppModel: ObservableObject {
             var finalSay = ""
             do {
                 for step in 0..<12 {
-                    let png = try await wda.screenshot()
+                    let png = try await driver.screenshot()
                     guard let jpg = AgentBrain.shrink(png) else { throw WDError.message("截图解码失败") }
                     let b64 = jpg.base64EncodedString()
                     let textPart: [String: Any] = ["type": "text", "text": "第 \(step + 1) 步 · 当前屏幕截图（屏幕 \(Int(screen.width))×\(Int(screen.height)) pt）"]
@@ -654,7 +670,7 @@ final class AppModel: ObservableObject {
                         let fn = c["function"] as? [String: Any] ?? [:]
                         let name = fn["name"] as? String ?? ""
                         let args = fn["arguments"] as? String ?? "{}"
-                        let result = await AgentBrain.execute(name: name, argsJSON: args, wda: wda, screen: screen)
+                        let result = await AgentBrain.execute(name: name, argsJSON: args, driver: driver, screen: screen)
                         messages.append(["role": "tool", "tool_call_id": id, "content": result])
                         if name == "done" { finished = true }
                     }

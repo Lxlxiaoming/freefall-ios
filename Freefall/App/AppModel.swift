@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Combine
 import AVFoundation
+import UserNotifications
 
 struct FeedItem: Identifiable, Equatable {
     enum Kind: Equatable { case user, assistant, guide, system }
@@ -92,6 +93,8 @@ final class AppModel: ObservableObject {
     @Published var launcherDetail: String = ""
     @Published var pairingOn: Bool = false
     @Published var pairingPIN: String = ""
+    @Published var pairingLog: String = ""
+    @Published var pairingStep: String = ""
     private let launcher = PokiLauncher()
     private let pairer = PokiPairing()
 
@@ -527,38 +530,85 @@ final class AppModel: ObservableObject {
     var pairingFileURL: URL { docsDir.appendingPathComponent("pairing.plist") }
     var ddiDirURL: URL { docsDir.appendingPathComponent("ddi") }
 
+    private func notify(_ title: String, _ body: String) {
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = .default
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
+    }
+
+    private func logPair(_ line: String) {
+        pairingLog = line
+    }
+
     func beginPairing() {
         pairingPIN = ""
         pairingOn = true
+        pairingStep = "starting"
+        pairingLog = "正在启动配对服务…"
         wdaInfo = "正在广播配对服务…"
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        // keep the app alive while the owner is in Settings
+        KeepAlive.shared.start()
+        pairer.onLog = { [weak self] line in
+            DispatchQueue.main.async { self?.logPair(line) }
+        }
         pairer.onEvent = { [weak self] d in
             guard let self = self else { return }
             let ev = d["event"] as? String ?? ""
             switch ev {
+            case "advertise":
+                let inst = d["instance"] as? String ?? "Freefall"
+                self.logPair("广播服务 " + inst + "，正在等待系统配对…")
+                self.pairingStep = "waiting"
+                self.notify("Freefall 已开始广播", "去 设置 → 隐私与安全性 → 开发者模式 → 与 Freefall 配对，然后输入 PIN")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    if let u = URL(string: "App-prefs:") { UIApplication.shared.open(u) }
+                }
             case "pin":
                 self.pairingPIN = d["pin"] as? String ?? ""
-                self.wdaInfo = "去「设置 → 隐私与安全性 → 远程配对」选 Freefall，输入下面的 PIN"
+                self.pairingStep = "pin"
+                let pin = self.pairingPIN
+                self.logPair("系统已发起配对，PIN：" + pin)
+                self.wdaInfo = "已发起配对：去 设置 → 隐私与安全性 → 开发者模式 → 与 Freefall 配对，输入 PIN"
+                self.notify("配对 PIN：" + pin, "在 设置 → 隐私与安全性 → 开发者模式 → 与 Freefall 配对 里输入")
             case "paired":
                 self.pairingOn = false
                 self.pairingPIN = ""
+                self.pairingStep = "paired"
+                self.logPair("配对成功，配对文件已保存")
                 self.wdaInfo = "配对成功，配对文件已保存"
+                self.notify("配对成功", "现在可以回到 Freefall 点「② 启动自动化服务」")
+                if !self.keepAliveOn { KeepAlive.shared.stop() }
             case "failed", "error":
                 self.pairingOn = false
                 self.pairingPIN = ""
-                self.wdaInfo = "配对失败：" + ((d["message"] as? String) ?? "未知错误")
+                self.pairingStep = "failed"
+                let msg = (d["detail"] as? String) ?? (d["message"] as? String) ?? "未知错误"
+                self.logPair("配对失败：" + msg)
+                self.wdaInfo = "配对失败：" + msg
+                if !self.keepAliveOn { KeepAlive.shared.stop() }
             default:
                 break
             }
         }
         let ok = pairer.start(hostName: "Freefall", outPath: pairingFileURL.path,
                               identityPath: docsDir.appendingPathComponent("pairing-host.key").path)
-        if !ok { pairingOn = false; wdaInfo = "配对服务启动失败" }
+        if !ok { pairingOn = false; pairingStep = "failed"; wdaInfo = "配对服务启动失败" }
     }
 
     func cancelPairing() {
         pairer.cancel()
         pairingOn = false
         pairingPIN = ""
+        pairingStep = ""
+        if !keepAliveOn { KeepAlive.shared.stop() }
+    }
+
+    func openSettingsApp() {
+        if let u = URL(string: "App-prefs:") { UIApplication.shared.open(u) }
     }
 
     func startAutomationLauncher() {

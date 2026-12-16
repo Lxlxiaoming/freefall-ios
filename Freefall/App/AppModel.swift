@@ -88,6 +88,10 @@ final class AppModel: ObservableObject {
     }
     private let speech = SpeechInput()
 
+    /// Brand-new pairing identity (host_name / Bonjour name / pairing-file UUID namespace).
+    static let pairingIdentity = "Nova"
+    private static let pairingIdentityKey = "ff.pairingIdentity"
+
     // On-device automation launcher (port of Poki's Rust launcher)
     @Published var launcherState: String = "idle"
     @Published var launcherDetail: String = ""
@@ -140,6 +144,12 @@ final class AppModel: ObservableObject {
             if self.automationReady { self.runAgent(t) } else { self.askLocal(t) }
         }
         if keepAliveOn { KeepAlive.shared.start() }
+        // Identity changed: drop pairing data produced under the old host name.
+        if UserDefaults.standard.string(forKey: Self.pairingIdentityKey) != Self.pairingIdentity {
+            try? FileManager.default.removeItem(at: pairingFileURL)
+            try? FileManager.default.removeItem(at: docsDir.appendingPathComponent("pairing-host.key"))
+            UserDefaults.standard.set(Self.pairingIdentity, forKey: Self.pairingIdentityKey)
+        }
 
         socket.onOpen = { [weak self] in self?.didOpen() }
         socket.onClosed = { [weak self] why in self?.didClose(why) }
@@ -560,12 +570,12 @@ final class AppModel: ObservableObject {
             let ev = d["event"] as? String ?? ""
             switch ev {
             case "advertise":
-                let inst = d["instance"] as? String ?? "Freefall"
+                let inst = d["instance"] as? String ?? Self.pairingIdentity
                 let txt = d["txt"] as? [String: Any] ?? [:]
                 let advertisedName = (txt["name"] as? String) ?? "?"
                 self.logPair("广播中：name=" + advertisedName + "，instance=" + inst.prefix(8) + "…，等待系统配对…")
                 self.pairingStep = "waiting"
-                self.notify("Freefall 已开始广播", "去 设置 → 隐私与安全性 → 开发者模式 → 与 Freefall 配对，然后输入 PIN")
+                self.notify("Freefall 已开始广播", "去 设置 → 隐私与安全性 → 开发者模式 → 与 \(Self.pairingIdentity) 配对，然后输入 PIN")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                     if let u = URL(string: "App-prefs:") { UIApplication.shared.open(u) }
                 }
@@ -574,8 +584,8 @@ final class AppModel: ObservableObject {
                 self.pairingStep = "pin"
                 let pin = self.pairingPIN
                 self.logPair("系统已发起配对，PIN：" + pin)
-                self.wdaInfo = "已发起配对：去 设置 → 隐私与安全性 → 开发者模式 → 与 Freefall 配对，输入 PIN"
-                self.notify("配对 PIN：" + pin, "在 设置 → 隐私与安全性 → 开发者模式 → 与 Freefall 配对 里输入")
+                self.wdaInfo = "已发起配对：去 设置 → 隐私与安全性 → 开发者模式 → 与 \(Self.pairingIdentity) 配对，输入 PIN"
+                self.notify("配对 PIN：" + pin, "在 设置 → 隐私与安全性 → 开发者模式 → 与 \(Self.pairingIdentity) 配对 里输入")
             case "paired":
                 self.pairingOn = false
                 self.pairingPIN = ""
@@ -596,7 +606,7 @@ final class AppModel: ObservableObject {
                 break
             }
         }
-        let ok = pairer.start(hostName: "Freefall", outPath: pairingFileURL.path,
+        let ok = pairer.start(hostName: Self.pairingIdentity, outPath: pairingFileURL.path,
                               identityPath: docsDir.appendingPathComponent("pairing-host.key").path)
         if !ok { pairingOn = false; pairingStep = "failed"; wdaInfo = "配对服务启动失败" }
     }

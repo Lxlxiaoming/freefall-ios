@@ -70,12 +70,39 @@ struct SettingsView: View {
                         Button("检测") { model.checkWDA() }
                     }
                     Toggle("后台保活（静音音频）", isOn: $model.keepAliveOn)
-                    Button {
-                        if let u = URL(string: "https://github.com/JosssphZhou/poki") {
-                            UIApplication.shared.open(u)
+
+                    if model.brainMode == "local" {
+                        Divider()
+                        if model.pairingOn {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(model.pairingPIN.isEmpty ? "等待系统发起配对…" : "PIN：\(model.pairingPIN)")
+                                    .font(.system(size: 22, weight: .bold, design: .monospaced))
+                                Text("在 iPhone「设置 → 隐私与安全性 → 远程配对」里选择 Freefall，输入这个 PIN。")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Button("取消配对") { model.cancelPairing() }
+                            }
+                        } else {
+                            Button {
+                                model.beginPairing()
+                            } label: {
+                                Label("① 配对这台 iPhone（iOS 27 免电脑）", systemImage: "link.badge.plus")
+                            }
                         }
-                    } label: {
-                        Label("查看 Poki 安装说明（启动 Runner）", systemImage: "safari")
+                        Button {
+                            model.startAutomationLauncher()
+                        } label: {
+                            Label("② 启动自动化服务（自动挂载 DDI）", systemImage: "play.circle")
+                        }
+                        if model.launcherState != "idle" {
+                            HStack {
+                                Text("启动器：\(model.launcherState)\(model.launcherDetail.isEmpty ? "" : " · " + model.launcherDetail)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("停止") { model.stopAutomationLauncher() }
+                            }
+                        }
                     }
                     Button("重新运行引导") { model.setupDone = false; dismiss() }
                 }

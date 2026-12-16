@@ -93,3 +93,18 @@ Freefall/
 - 开源协议沿用上游仓库（见上游 LICENSE）。
 - iOS 系统限制：不能读取其他 App 画面（仅能抓取本 App 画面），不能向其他 App 注入触控/键盘。因此本客户端定位为 **guide（讲解 + 标注）** 与 **语音/文本对话** 端，不代替 macOS/Linux/Windows 的执行端。
 - 未在 App Store 分发，自签 IPA 需自备签名（Sideloadly / TrollStore / 企业证书 / 个人开发者账号）。
+
+## 内置启动器（1.3.0，移植自 Poki 的 Rust launcher）
+
+源码 `native/launcher`（Rust，配对 + DDI 挂载 + 启动 WDA Runner）与 `desktop/core`、`native/patches` 已引入本仓库；
+静态库 `libpoki_launcher.a` 由 `.github/workflows/build-launcher.yml` 在 macOS runner 上编译，发布在 release `launcher-v1`，
+App 构建时由 `scripts/fetch-launcher.sh` 自动下载，链接进 `Freefall`（C ABI 见 `native/launcher/include/poki_launcher.h`）。
+
+App 里的入口（设置 → 系统自动化，仅本机 Brain 模式）：
+1. 「① 配对这台 iPhone」→ 调 `poki_pair_start`，用 `NetService` 广播 `_remotepairing-pairable-host._tcp`，屏幕显示 PIN；
+   iOS 27 上到「设置 → 隐私与安全性 → 远程配对」选 Freefall 输入 PIN，配对文件存到 Documents/pairing.plist。
+2. 「② 启动自动化服务」→ 先由 `DeveloperDiskImage` 下载对应版本的 DDI 到 Documents/ddi，再调 `poki_launcher_new/start`
+   （`in_process=false`，走 WDA Runner 路径），事件实时回显在设置页。
+
+仍需外部条件：手机上装有 WDA Runner（如 Poki Runner）才会有 127.0.0.1:8100 端点；
+或进一步移植 Poki 的 iOS 27 in-process 自动化（`InProcess.m` 等）后即可完全独立。

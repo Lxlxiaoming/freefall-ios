@@ -75,12 +75,20 @@ struct SettingsView: View {
                         Divider()
                         if model.pairingOn {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(model.pairingPIN.isEmpty ? "等待系统发起配对…" : "PIN：\(model.pairingPIN)")
+                                Text(model.pairingPIN.isEmpty ? "正在等待系统发起配对…" : "PIN：\(model.pairingPIN)")
                                     .font(.system(size: 22, weight: .bold, design: .monospaced))
-                                Text("在 iPhone「设置 → 隐私与安全性 → 远程配对」里选择 Freefall，输入这个 PIN。")
+                                Text("去 设置 → 隐私与安全性 → 开发者模式 → 「与 Freefall 配对」，输入上面的 PIN。\n前提：① 已连 Wi‑Fi ② 开发者模式已开启 ③ LocalDevVPN 已连接 ④ 首次配对时允许「本地网络」权限。")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                Button("取消配对") { model.cancelPairing() }
+                                Text(model.pairingLog.isEmpty ? "" : "状态：\(model.pairingLog)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                                HStack {
+                                    Button("打开设置 App") { model.openSettingsApp() }
+                                        .buttonStyle(.bordered)
+                                    Button("取消配对") { model.cancelPairing() }
+                                        .buttonStyle(.bordered)
+                                }
                             }
                         } else {
                             Button {

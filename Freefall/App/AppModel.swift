@@ -561,7 +561,9 @@ final class AppModel: ObservableObject {
             switch ev {
             case "advertise":
                 let inst = d["instance"] as? String ?? "Freefall"
-                self.logPair("广播服务 " + inst + "，正在等待系统配对…")
+                let txt = d["txt"] as? [String: Any] ?? [:]
+                let advertisedName = (txt["name"] as? String) ?? "?"
+                self.logPair("广播中：name=" + advertisedName + "，instance=" + inst.prefix(8) + "…，等待系统配对…")
                 self.pairingStep = "waiting"
                 self.notify("Freefall 已开始广播", "去 设置 → 隐私与安全性 → 开发者模式 → 与 Freefall 配对，然后输入 PIN")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -578,7 +580,7 @@ final class AppModel: ObservableObject {
                 self.pairingOn = false
                 self.pairingPIN = ""
                 self.pairingStep = "paired"
-                self.logPair("配对成功，配对文件已保存")
+                self.logPair("配对成功 · " + self.describePairingFile())
                 self.wdaInfo = "配对成功，配对文件已保存"
                 self.notify("配对成功", "现在可以回到 Freefall 点「② 启动自动化服务」")
                 if !self.keepAliveOn { KeepAlive.shared.stop() }
@@ -605,6 +607,26 @@ final class AppModel: ObservableObject {
         pairingPIN = ""
         pairingStep = ""
         if !keepAliveOn { KeepAlive.shared.stop() }
+    }
+
+    func resetPairingData() {
+        pairer.cancel()
+        pairingOn = false
+        pairingPIN = ""
+        pairingStep = ""
+        let fm = FileManager.default
+        try? fm.removeItem(at: pairingFileURL)
+        try? fm.removeItem(at: docsDir.appendingPathComponent("pairing-host.key"))
+        wdaInfo = "已清除本机配对文件和身份密钥，请重新配对"
+        logPair("已清除配对数据")
+    }
+
+    func describePairingFile() -> String {
+        guard let d = NSDictionary(contentsOf: pairingFileURL) as? [String: Any] else { return "无配对文件" }
+        let host = d["sending_host"] as? String ?? "?"
+        let ident = d["identifier"] as? String ?? "?"
+        let model = d["model"] as? String ?? "?"
+        return "配对文件 sending_host=\(host) model=\(model) id=\(ident.prefix(8))…"
     }
 
     func openSettingsApp() {

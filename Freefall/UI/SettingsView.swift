@@ -104,6 +104,11 @@ struct SettingsView: View {
                         } label: {
                             Label("② 启动自动化服务（自动挂载 DDI）", systemImage: "play.circle")
                         }
+                        Button(role: .destructive) {
+                            model.resetPairingData()
+                        } label: {
+                            Label("重置配对数据（清除配对文件与身份密钥）", systemImage: "trash")
+                        }
                         if model.launcherState != "idle" {
                             HStack {
                                 Text("启动器：\(model.launcherState)\(model.launcherDetail.isEmpty ? "" : " · " + model.launcherDetail)")

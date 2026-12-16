@@ -77,7 +77,7 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(model.pairingPIN.isEmpty ? "正在等待系统发起配对…" : "PIN：\(model.pairingPIN)")
                                     .font(.system(size: 22, weight: .bold, design: .monospaced))
-                                Text("去 设置 → 隐私与安全性 → 开发者模式 → 「与 Freefall 配对」，输入上面的 PIN。\n前提：① 已连 Wi‑Fi ② 开发者模式已开启 ③ LocalDevVPN 已连接 ④ 首次配对时允许「本地网络」权限（若没弹过或之前拒绝过：设置 → 隐私与安全性 → 本地网络 → 打开 Freefall）。")
+                                Text("去 设置 → 隐私与安全性 → 开发者模式 → 「与 Nova 配对」，输入上面的 PIN。\n前提：① 已连 Wi‑Fi ② 开发者模式已开启 ③ LocalDevVPN 已连接 ④ 首次配对时允许「本地网络」权限（若没弹过或之前拒绝过：设置 → 隐私与安全性 → 本地网络 → 打开 Freefall）。")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Text(model.pairingLog.isEmpty ? "" : "状态：\(model.pairingLog)")

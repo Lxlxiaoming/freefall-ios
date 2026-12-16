@@ -83,7 +83,7 @@ final class AgentBrain {
     }
 
     /// Execute one tool call from the model.
-    static func execute(name: String, argsJSON: String, wda: WDAClient, screen: CGSize) async -> String {
+    static func execute(name: String, argsJSON: String, driver: ScreenDriver, screen: CGSize) async -> String {
         let dict = (try? JSONSerialization.jsonObject(with: Data(argsJSON.utf8))) as? [String: Any] ?? [:]
         func pt(_ kx: String, _ ky: String) -> (Double, Double) {
             let x = (dict[kx] as? Double) ?? 0
@@ -94,25 +94,25 @@ final class AgentBrain {
             switch name {
             case "tap":
                 let (x, y) = pt("x", "y")
-                try await wda.tap(x: x, y: y)
+                try await driver.tap(x: x, y: y)
                 return "ok: tapped at (\(Int(x)), \(Int(y)))"
             case "swipe":
                 let (x1, y1) = pt("x1", "y1")
                 let (x2, y2) = pt("x2", "y2")
                 let d = min(max((dict["duration"] as? Double) ?? 0.3, 0.1), 2.0)
-                try await wda.swipe(x1: x1, y1: y1, x2: x2, y2: y2, duration: d)
+                try await driver.swipe(x1: x1, y1: y1, x2: x2, y2: y2, duration: d)
                 return "ok: swiped"
             case "type_text":
                 let text = (dict["text"] as? String) ?? ""
-                try await wda.typeText(text)
+                try await driver.typeText(text)
                 return "ok: typed \(text.count) chars"
             case "press_button":
                 let btn = (dict["name"] as? String) ?? "home"
-                try await wda.pressButton(btn)
+                try await driver.pressButton(btn)
                 return "ok: pressed \(btn)"
             case "open_app":
                 let bid = (dict["bundle_id"] as? String) ?? ""
-                try await wda.launchApp(bid)
+                try await driver.launchApp(bid)
                 return "ok: launched \(bid)"
             case "wait":
                 let secs = min(max((dict["seconds"] as? Double) ?? 1, 0.2), 5.0)

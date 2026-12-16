@@ -2474,9 +2474,18 @@ static const int PKFrontKey = -1;
             id<UICoordinateSpace> upright = screen.coordinateSpace;
             CGRect windowOnDisplay = [window convertRect:window.bounds toCoordinateSpace:upright];
             if (@available(iOS 26.0, *)) {
-                id<UICoordinateSpace> sceneSpace = scene.effectiveGeometry.coordinateSpace;
-                CGRect sceneOnDisplay = [sceneSpace convertRect:sceneSpace.bounds toCoordinateSpace:upright];
-                if (!CGRectIsNull(PKPeerPane(upright.bounds, sceneOnDisplay))) windowOnDisplay = sceneOnDisplay;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                id geom = [scene respondsToSelector:@selector(effectiveGeometry)] ? [scene performSelector:@selector(effectiveGeometry)] : nil;
+                id<UICoordinateSpace> sceneSpace = nil;
+                if ([geom respondsToSelector:@selector(coordinateSpace)]) {
+                    sceneSpace = (id<UICoordinateSpace>)[geom performSelector:@selector(coordinateSpace)];
+                }
+#pragma clang diagnostic pop
+                if (sceneSpace) {
+                    CGRect sceneOnDisplay = [sceneSpace convertRect:sceneSpace.bounds toCoordinateSpace:upright];
+                    if (!CGRectIsNull(PKPeerPane(upright.bounds, sceneOnDisplay))) windowOnDisplay = sceneOnDisplay;
+                }
             }
             CGRect peer = visible ? PKPeerPane(upright.bounds, windowOnDisplay) : CGRectNull;
             BOOL panePlacementKnown = NO;

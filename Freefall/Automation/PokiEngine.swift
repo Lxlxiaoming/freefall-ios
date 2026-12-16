@@ -119,6 +119,7 @@ final class PokiPairing: NSObject, NetServiceDelegate {
     private var handle: OpaquePointer?
     private var box: Unmanaged<CallbackBox>?
     private var advertised: NetService?
+    private var publishRetries = 0
     var onEvent: (([String: Any]) -> Void)?
     var onLog: ((String) -> Void)?
 
@@ -166,12 +167,14 @@ final class PokiPairing: NSObject, NetServiceDelegate {
             svc.setTXTRecord(data)
         }
         svc.delegate = self
+        publishRetries = 0
         svc.publish()
         advertised = svc
         onLog?("广播 Bonjour: \(instance) \(type) 端口 \(port)")
     }
 
     func cancel() {
+        publishRetries = 99
         advertised?.stop()
         advertised = nil
         if let h = handle {
@@ -185,20 +188,40 @@ final class PokiPairing: NSObject, NetServiceDelegate {
     }
 
     func netServiceDidPublish(_ sender: NetService) {
+        publishRetries = 0
         onLog?("Bonjour 已发布：\(sender.name)")
         onEvent?(["event": "published"])
     }
 
     func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
         let code = errorDict["NSNetServicesErrorCode"]?.intValue ?? 0
+        // Policy denied / no auth: usually the Local Network prompt is pending or was denied.
+        // Keep retrying a while so tapping “Allow” on the prompt brings the service up without
+        // the user having to re-tap the pairing button.
+        if code == -72008 || code == -65555 || code == -65554 {
+            if publishRetries < 20 {
+                publishRetries += 1
+                if publishRetries == 1 {
+                    onLog?("等待「本地网络」授权…（若弹出提示请点允许）")
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak sender] in
+                    guard let self = self, let sender = sender, self.publishRetries < 21 else { return }
+                    sender.publish()
+                }
+                return
+            }
+            let hint = "本地网络权限被拒绝：请到 设置 → 隐私与安全性 → 本地网络 → 打开 Freefall 的开关，然后重新点配对"
+            onLog?("Bonjour 发布失败：" + hint)
+            onEvent?(["event": "failed", "detail": hint])
+            return
+        }
         let hint: String
         switch code {
         case -72001: hint = "名称冲突"
         case -72003: hint = "无法分配端口"
-        case -72008: hint = "本地网络权限被拒绝或不可用（请到 设置→Freefall 打开「本地网络」）"
         default: hint = "错误码 \(code)"
         }
-        onLog?("Bonjour 发布失败：\(hint)")
+        onLog?("Bonjour 发布失败：" + hint)
         onEvent?(["event": "failed", "detail": "Bonjour 发布失败：" + hint])
     }
 

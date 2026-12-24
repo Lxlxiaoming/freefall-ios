@@ -1,11 +1,9 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// iOS 26.4–26.x: use an authorized XCTest session or a compatible WDA.
 struct RunnerSettings: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var choosing = false
     @State private var removing = false
 
     var body: some View {
@@ -29,16 +27,25 @@ struct RunnerSettings: View {
                     Button("断开 WDA") { model.disconnectWDA() }
                 } else {
                     Group {
-                        Text("首次配置本机控制").font(.headline)
-                        Text("1. 在 iPhone 设置中打开开发者模式和 UI 自动化。\n2. USB 连接 Windows，解锁并信任电脑。用 idevice_pair 选择 Remote pairing，创建、验证并保存文件。\n3. 把文件私下传到这台 iPhone，勿分享。连接 Wi-Fi，开启指向 10.7.0.1 的本地回环（如 LocalDevVPN）。")
-                            .font(.footnote)
+                        if !model.pairingNotice.isEmpty {
+                            Text(model.pairingNotice).font(.footnote).foregroundStyle(.primary)
+                        }
                         if model.hasPairing {
                             Label("已导入远程配对记录", systemImage: "doc.badge.checkmark")
+                            Text("启动前请打开开发者模式和 UI 自动化，连接 Wi-Fi，开启指向 10.7.0.1 的本地回环。")
+                                .font(.footnote)
                             Button(model.preferRunner ? "启动已安装的 Runner" : "启动本机控制（XCTest）") {
                                 model.startAutomationLauncher()
                             }
+                        } else if model.importingPairing {
+                            ProgressView()
                         } else {
-                            Button("导入 RPPairing 文件") { choosing = true }
+                            Text("如果已用 USB 把 Freefall-RPPairing.plist 传到 Freefall 文稿，请直接导入。此步骤无需回环。")
+                                .font(.footnote)
+                            Button("从 Freefall 文稿直接导入") { model.importUSBPairing() }
+                            Button("从「文件」选择配对记录") { model.choosePairing() }
+                            Text("首次配对请用 USB 连接 Windows，解锁并信任电脑。在 idevice_pair 选择 Remote pairing，创建、验证并保存文件。只传给这台 iPhone，切勿分享。")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
                         DisclosureGroup("已挂载镜像或已有 WDA") {
                             if !model.preferRunner {
@@ -55,7 +62,7 @@ struct RunnerSettings: View {
                             Button("检测并连接 WDA") { model.checkWDA() }
                         }
                     }
-                    .disabled(model.localBusy)
+                    .disabled(model.localBusy || model.importingPairing)
                 }
                 if model.automationReady {
                     Text("回到主页，点麦克风说「返回主屏幕」。这条测试指令在本机执行，不向模型发送截图，也不需要 API Key。")
@@ -66,12 +73,6 @@ struct RunnerSettings: View {
                 Text("如需控制手机，请先选择本机 Brain。").font(.footnote)
             }
             Button("重新运行引导") { model.setupDone = false; dismiss() }
-        }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.data]) { result in
-            switch result {
-            case .success(let url): model.importPairing(from: url)
-            case .failure: model.wdaInfo = "未能读取所选文件。"
-            }
         }
         .confirmationDialog("只移除 Freefall 保存的副本，原文件不受影响。", isPresented: $removing,
                             titleVisibility: .visible) {

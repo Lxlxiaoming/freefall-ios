@@ -105,6 +105,9 @@ final class AppModel: ObservableObject {
     var usesInProcess: Bool { support.supportsInProcess && !(support.usesRemotePairingFile && preferRunner) }
     var launcherActive: Bool { launcherState != "idle" }
     var hasPairing: Bool { FileManager.default.fileExists(atPath: pairingFileURL.path) }
+    @Published var choosingPairing = false
+    @Published private(set) var importingPairing = false
+    @Published private(set) var pairingNotice = ""
     var activeWDA: String { launcherActive && !usesInProcess ? WDAClient.loopback : wdaBase }
     @Published var wdaInfo: String = ""
     @Published var speechOn: Bool = false
@@ -182,7 +185,8 @@ final class AppModel: ObservableObject {
         }
         if keepAliveOn { KeepAlive.shared.start() }
         // Identity changed: drop pairing data produced under the old host name.
-        if UserDefaults.standard.string(forKey: Self.pairingIdentityKey) != Self.pairingIdentity {
+        if support.supportsOnDevicePairing,
+           UserDefaults.standard.string(forKey: Self.pairingIdentityKey) != Self.pairingIdentity {
             try? FileManager.default.removeItem(at: pairingFileURL)
             try? FileManager.default.removeItem(at: docsDir.appendingPathComponent("pairing-host.key"))
             UserDefaults.standard.set(Self.pairingIdentity, forKey: Self.pairingIdentityKey)
@@ -645,44 +649,69 @@ final class AppModel: ObservableObject {
     private var docsDir: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     var pairingFileURL: URL {
         guard support.usesRemotePairingFile else { return docsDir.appendingPathComponent("pairing.plist") }
-        return URL.applicationSupportDirectory.appendingPathComponent("FreefallPairing/record.plist")
+        return URL.applicationSupportDirectory
+            .appendingPathComponent("FreefallPairing", isDirectory: true)
+            .appendingPathComponent("record.plist", isDirectory: false)
     }
     var ddiDirURL: URL { URL.cachesDirectory.appendingPathComponent("FreefallDDI") }
 
-    func importPairing(from url: URL) {
-        guard support.usesRemotePairingFile, !launcherActive, !hasPairing else { return }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            guard info.isRegularFile == true, let size = info.fileSize, size <= RemotePairingRecord.sizeLimit else {
-                wdaInfo = "请选择这台 iPhone 的远程配对 plist 文件。"
-                return
+    func choosePairing() {
+        pairingNotice = "尚未收到所选文件。若已选完仍看到这行字，请改用「从 Freefall 文稿直接导入」。"
+        choosingPairing = true
+    }
+
+    func pairingSelectionFailed(_ error: Error) {
+        pairingNotice = RemotePairingRecord.Failure("未能取得所选文件，请尝试直接导入", error).message
+    }
+
+    func importUSBPairing() {
+        importPairing(from: RemotePairingRecord.inbox(in: docsDir), direct: true)
+    }
+
+    func importPairing(from url: URL, direct: Bool = false) {
+        guard support.usesRemotePairingFile, brainMode == "local" else {
+            pairingNotice = "当前模式不支持导入配对文件。"
+            return
+        }
+        guard !importingPairing, !launcherActive, !wdaOnline else {
+            pairingNotice = "请等导入完成或停止本机控制后再试。"
+            return
+        }
+        guard !hasPairing else {
+            pairingNotice = "本机已有配对记录，未覆盖。"
+            return
+        }
+        let destination = pairingFileURL
+        importingPairing = true
+        pairingNotice = direct ? "正在读取 Freefall 文稿…" : "正在读取所选文件…"
+        Task { @MainActor in
+            defer { importingPairing = false }
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    let bytes: Data
+                    if direct {
+                        bytes = try RemotePairingRecord.readLocal(url)
+                    } else {
+                        bytes = try RemotePairingRecord.readSelection(url)
+                    }
+                    try RemotePairingRecord.store(bytes, at: destination)
+                }.value
+                pairingNotice = "配对记录已保存并读回校验。启动本机控制后才会验证设备配对。"
+            } catch let error as RemotePairingRecord.Failure {
+                pairingNotice = error.message
+            } catch {
+                pairingNotice = RemotePairingRecord.Failure("导入失败", error).message
             }
-            let bytes = try Data(contentsOf: url)
-            guard RemotePairingRecord.accepts(bytes) else {
-                wdaInfo = "文件格式不符。需要 RPPairing 远程配对记录，普通 USB 配对文件不适用。"
-                return
-            }
-            var folder = pairingFileURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var options = URLResourceValues()
-            options.isExcludedFromBackup = true
-            try folder.setResourceValues(options)
-            try bytes.write(to: pairingFileURL, options: [.atomic, .completeFileProtection])
-            wdaInfo = "配对记录已保存在本机，启动 Runner 时会验证配对。"
-        } catch {
-            wdaInfo = "导入失败，请确认文件已下载到手机且可以读取。"
         }
     }
 
     func removeImportedPairing() {
-        guard support.usesRemotePairingFile, !launcherActive else { return }
+        guard support.usesRemotePairingFile, !launcherActive, !importingPairing else { return }
         do {
             try FileManager.default.removeItem(at: pairingFileURL)
-            wdaInfo = "已移除 Freefall 中的配对副本。"
+            pairingNotice = "已移除本机配对副本，原文件仍保留。"
         } catch {
-            wdaInfo = "无法移除本机记录，请重试。"
+            pairingNotice = "无法移除本机记录，请重试。"
         }
     }
 
@@ -795,7 +824,7 @@ final class AppModel: ObservableObject {
     }
 
     func startAutomationLauncher() {
-        guard brainMode == "local", !launcherActive, !localBusy else { return }
+        guard brainMode == "local", !launcherActive, !localBusy, !importingPairing else { return }
         guard hasPairing else {
             wdaInfo = support.supportsOnDevicePairing ? "请先配对这台 iPhone。" : "请导入远程配对文件，或直接连接已运行的 WDA。"
             return

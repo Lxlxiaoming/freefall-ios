@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
@@ -160,6 +161,12 @@ struct SettingsView: View {
             .navigationTitle("设置")
             .onDisappear { model.saveModelKey() }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+        .fileImporter(isPresented: $model.choosingPairing, allowedContentTypes: [.data]) { result in
+            switch result {
+            case .success(let url): model.importPairing(from: url)
+            case .failure(let error): model.pairingSelectionFailed(error)
+            }
         }
     }
 

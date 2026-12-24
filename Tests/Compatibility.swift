@@ -52,19 +52,11 @@ struct CompatibilityChecks {
             }
         }
         print("PASS WDA response formats, errors and tap fallback")
-        let sample: [String: Any] = ["identifier": "fixture", "public_key": Data([1]), "private_key": Data([2])]
-        for format in [PropertyListSerialization.PropertyListFormat.xml, .binary] {
-            let bytes = try PropertyListSerialization.data(fromPropertyList: sample, format: format, options: 0)
-            precondition(RemotePairingRecord.accepts(bytes))
-        }
-        let other = try PropertyListSerialization.data(fromPropertyList: ["HostID": "fixture"], format: .xml, options: 0)
-        precondition(!RemotePairingRecord.accepts(other))
-        precondition(!RemotePairingRecord.accepts(Data()))
-        print("PASS remote pairing plist format checks (synthetic records)")
-
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
+        try checkPairingDocuments(in: root)
+
         let target = DeveloperDiskImage.Layout.cryptex
         let old = try await DeveloperDiskImage.ensure(in: root, layout: .personalized) { print($0) }
         let current = try await DeveloperDiskImage.ensure(in: root, layout: target) { print($0) }
@@ -78,5 +70,71 @@ struct CompatibilityChecks {
         }
         _ = try await DeveloperDiskImage.ensure(in: root, layout: target) { _ in fatalError("Unexpected redownload") }
         print("PASS DDI downloads, layout isolation, repair and cache reuse")
+    }
+
+    private static func checkPairingDocuments(in root: URL) throws {
+        let fm = FileManager.default
+        let documents = root.appendingPathComponent("Documents", isDirectory: true)
+        try fm.createDirectory(at: documents, withIntermediateDirectories: true)
+        let inbox = RemotePairingRecord.inbox(in: documents)
+        precondition(inbox.path == documents.appendingPathComponent("Freefall-RPPairing.plist").path)
+
+        func expectReadFailure(_ url: URL, _ reason: String) {
+            do {
+                _ = try RemotePairingRecord.readLocal(url)
+                fatalError("Unexpectedly read \(reason)")
+            } catch {}
+        }
+        expectReadFailure(inbox, "missing inbox")
+        expectReadFailure(documents, "directory")
+
+        let sample: [String: Any] = [
+            "identifier": "fixture",
+            "public_key": Data(repeating: 1, count: 32),
+            "private_key": Data(repeating: 2, count: 32)
+        ]
+        let other = try PropertyListSerialization.data(fromPropertyList: ["HostID": "fixture"], format: .xml, options: 0)
+        precondition(!RemotePairingRecord.accepts(other))
+        precondition(!RemotePairingRecord.accepts(Data()))
+        for format in [PropertyListSerialization.PropertyListFormat.xml, .binary] {
+            let bytes = try PropertyListSerialization.data(fromPropertyList: sample, format: format, options: 0)
+            precondition(RemotePairingRecord.accepts(bytes))
+            try bytes.write(to: inbox)
+            let imported = try RemotePairingRecord.readLocal(inbox)
+            precondition(imported == bytes)
+            let selected = try RemotePairingRecord.readSelection(inbox)
+            precondition(selected == bytes)
+            let destination = root.appendingPathComponent("Private-\(format.rawValue)/FreefallPairing/record.plist")
+            try RemotePairingRecord.store(imported, at: destination)
+            let saved = try Data(contentsOf: destination)
+            precondition(saved == bytes)
+
+            var replacement = sample
+            replacement["identifier"] = "another-fixture"
+            let second = try PropertyListSerialization.data(fromPropertyList: replacement, format: format, options: 0)
+            precondition(RemotePairingRecord.accepts(second))
+            do {
+                try RemotePairingRecord.store(second, at: destination)
+                fatalError("Existing pairing record was overwritten")
+            } catch {}
+            let unchanged = try Data(contentsOf: destination)
+            precondition(unchanged == bytes)
+
+            try fm.removeItem(at: inbox)
+            try fm.createSymbolicLink(at: inbox, withDestinationURL: destination)
+            expectReadFailure(inbox, "symlink to a valid record")
+            try fm.removeItem(at: inbox)
+        }
+        print("PASS remote pairing plist format checks (synthetic records)")
+
+        var oversized = sample
+        oversized["padding"] = Data(repeating: 0, count: RemotePairingRecord.sizeLimit)
+        let large = try PropertyListSerialization.data(fromPropertyList: oversized, format: .binary, options: 0)
+        for (bytes, reason) in [(Data(), "empty file"), (other, "USB record"),
+                                (Data("not a plist".utf8), "malformed plist"), (large, "oversized record")] {
+            try bytes.write(to: inbox)
+            expectReadFailure(inbox, reason)
+        }
+        print("PASS Documents import, byte-for-byte storage, no overwrite and invalid inputs")
     }
 }

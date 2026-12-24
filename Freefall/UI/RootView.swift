@@ -24,6 +24,7 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { ph in
             if ph == .active { model.autoCheckWDA() }
+            if ph == .background { model.cancelSpeech() }
         }
     }
 
@@ -47,7 +48,11 @@ struct RootView: View {
                 .background((model.automationReady ? Color.orange : Color.cyan).opacity(0.18))
                 .foregroundStyle(model.automationReady ? .orange : .cyan)
                 .clipShape(Capsule())
-            Button { showSettings = true } label: {
+            Button {
+                model.cancelSpeech()
+                model.cancelAgent()
+                showSettings = true
+            } label: {
                 Image(systemName: "gearshape").font(.system(size: 18))
             }
             .foregroundStyle(.white.opacity(0.8))
@@ -70,7 +75,12 @@ struct RootView: View {
         switch model.phase {
         case .ready:
             if model.speechOn { return model.speechPartial.isEmpty ? "正在听…" : "正在听：\(model.speechPartial)" }
-            return model.localBusy ? "本机 Brain 生成中…" : (model.brainModel.isEmpty ? "已连接" : "已连接 · \(model.brainModel)")
+            if model.localBusy { return model.automationReady ? "正在执行…" : "等待模型回复…" }
+            if model.brainMode == "local" {
+                if model.missingOpenAIKey { return "未填 API Key · 可测试听写" }
+                return "本机 · \(model.llmModel)"
+            }
+            return model.brainModel.isEmpty ? "已连接" : "已连接 · \(model.brainModel)"
         case .connecting: return "连接中…"
         case .failed(let why): return "失败：\(why)"
         case .offline: return "未连接"
@@ -106,9 +116,13 @@ extension RootView {
     private var emptyHint: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Freefall for iOS").font(.system(size: 22, weight: .bold))
-            Text("iPhone 端的 Freefall 客户端。\n连接模型后可以打字或语音提问。若已按引导开启系统自动化（顶部显示 AGENT），AI 会看整个屏幕并直接替你点按、滑动、打字；否则为 GUIDE 模式，只回答并在画面上标注。")
+            Text(model.automationReady ? "AGENT 已启用。说「返回主屏幕」可以在本机测试控制。其他 AI 任务会把全屏截图传给模型并可能执行操作。" : "GUIDE 只回答和标注。要操作其他 App，请先在「设置 → 本机 Brain → 系统自动化」启用控制。")
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
+            if model.brainMode == "local" {
+                Text("点下方麦克风说话，停顿约 2 秒后自动发送。再点一次可立即结束收音。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if model.phase != .ready {
                 Button("连接 Brain") { model.connect() }
                     .buttonStyle(.borderedProminent)
@@ -192,10 +206,26 @@ extension RootView {
 extension RootView {
     var composer: some View {
         VStack(spacing: 6) {
+            if model.speechOn {
+                HStack {
+                    Image(systemName: "waveform").foregroundStyle(.red)
+                    Text(model.speechPartial.isEmpty ? "正在听…" : model.speechPartial)
+                        .font(.callout).lineLimit(4)
+                    Spacer()
+                    Button("取消") { model.cancelSpeech() }
+                    Button("发送") { model.toggleMic() }
+                        .disabled(model.speechPartial.isEmpty)
+                }
+                .padding(.horizontal, 16).padding(.top, 8)
+            }
+            if model.agentTask != nil {
+                Button("停止任务", role: .destructive) { model.cancelAgent() }
+                    .buttonStyle(.bordered)
+            }
             if model.shareScreen { screenPreview }
             if model.phase != .ready {
                 Button { model.connect() } label: {
-                    Text(model.phase == .connecting ? "正在连接…" : "连接 Brain（\(model.urlText)）")
+                    Text(model.phase == .connecting ? "正在连接…" : (model.brainMode == "local" ? "启用本机 Brain" : "连接远程 Brain"))
                         .font(.system(size: 13))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
@@ -217,6 +247,7 @@ extension RootView {
                 .foregroundStyle(model.shareScreen ? Color.cyan : Color.white)
                 TextField("对 Freefall 说点什么…", text: $model.draft, axis: .vertical)
                     .lineLimit(1...4)
+                    .disabled(model.speechOn)
                     .padding(.horizontal, 12).padding(.vertical, 9)
                     .background(Color.white.opacity(0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 18))
@@ -227,6 +258,7 @@ extension RootView {
                         Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold))
                             .frame(width: 38, height: 38).background(Color.accentColor).clipShape(Circle())
                     }.foregroundStyle(.white)
+                        .disabled(model.localBusy)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -237,11 +269,13 @@ extension RootView {
     var micButton: some View {
         Button { model.toggleMic() } label: {
             ZStack {
-                Circle().fill(model.micOn ? Color.red : Color.white.opacity(0.14)).frame(width: 38, height: 38)
-                Image(systemName: model.micOn ? "waveform" : "mic.fill").font(.system(size: 15))
+                Circle().fill(model.micOn || model.speechOn ? Color.red : Color.white.opacity(0.14)).frame(width: 38, height: 38)
+                Image(systemName: model.micOn || model.speechOn ? "waveform" : "mic.fill").font(.system(size: 15))
             }
         }
         .foregroundStyle(.white)
+        .disabled(model.localBusy)
+        .accessibilityLabel(model.speechOn ? "结束听写并发送" : (model.micOn ? "结束语音" : "开始语音"))
     }
 
     var screenPreview: some View {

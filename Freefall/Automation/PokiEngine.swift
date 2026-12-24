@@ -55,35 +55,33 @@ struct LauncherConfig {
 
 final class PokiLauncher {
     private var handle: OpaquePointer?
-    private var box: Unmanaged<CallbackBox>?
+    private var monitor: Task<Void, Never>?
     var onEvent: ((RunnerStatusInfo) -> Void)?
-
-    private final class CallbackBox {
-        let deliver: (String) -> Void
-        init(_ deliver: @escaping (String) -> Void) { self.deliver = deliver }
-    }
-
-    private static let cCallback: poki_event_cb = { ctx, ptr in
-        guard let ctx = ctx, let ptr = ptr else { return }
-        let box = Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue()
-        box.deliver(String(cString: ptr))
-    }
 
     func start(_ config: LauncherConfig) -> Bool {
         stopLauncher()
-        let box = CallbackBox { [weak self] raw in
-            let st = RunnerStatusInfo(raw: raw)
-            DispatchQueue.main.async { self?.onEvent?(st) }
-        }
-        let retained = Unmanaged.passRetained(box)
-        self.box = retained
+        // Rust may still emit after stop returns. Observe status on the main queue so
+        // no background callback can dereference a freed Swift object.
         let cfg = config.jsonString()
         let h = cfg.withCString { cs in
-            poki_launcher_new(cs, PokiLauncher.cCallback, retained.toOpaque())
+            poki_launcher_new(cs, { _, _ in }, nil)
         }
         guard let h = h else { return false }
         handle = h
-        return poki_launcher_start(h) == 0
+        guard poki_launcher_start(h) == 0 else { stopLauncher(); return false }
+        monitor = Task { @MainActor [weak self] in
+            var previous: String?
+            while !Task.isCancelled {
+                if let raw = self?.statusJson(), raw != previous {
+                    previous = raw
+                    let status = RunnerStatusInfo(raw: raw)
+                    if status.state != "idle" { self?.onEvent?(status) }
+                    if status.isRunning && config.inProcess { return }
+                }
+                do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+            }
+        }
+        return true
     }
 
     func restart() {
@@ -91,15 +89,13 @@ final class PokiLauncher {
     }
 
     func stopLauncher() {
+        monitor?.cancel()
+        monitor = nil
         if let h = handle {
             poki_launcher_stop(h)
             poki_launcher_free(h)
         }
         handle = nil
-        if let b = box {
-            b.release()
-            box = nil
-        }
     }
 
     func statusJson() -> String? {

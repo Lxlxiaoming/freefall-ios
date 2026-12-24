@@ -24,6 +24,10 @@ final class InProcessDriver: ScreenDriver {
     private let queue = DispatchQueue(label: "freefall.inprocess", qos: .userInitiated)
     private var pk: PKInProcess { PKInProcess.shared() }
 
+    func close() {
+        queue.async { _ = self.pk.close() }
+    }
+
     func prepare() async -> (ok: Bool, info: String) {
         await withCheckedContinuation { cont in
             self.queue.async {
@@ -31,7 +35,8 @@ final class InProcessDriver: ScreenDriver {
                 let ok = (d["ok"] as? Bool) ?? ((d["ok"] as? NSNumber)?.boolValue ?? false)
                 var detail = (d["detail"] as? String) ?? ""
                 if detail.isEmpty { detail = (d["code"] as? String) ?? "" }
-                cont.resume(returning: (ok, ok ? "In-process automation ready" : (detail.isEmpty ? "automation not ready" : detail)))
+                if !ok { _ = self.pk.close() }
+                cont.resume(returning: (ok, ok ? "本机控制已就绪。可说「返回主屏幕」测试。" : "本机控制未就绪。请确认已开启开发者模式和 UI 自动化，且开发者镜像已挂载。\(detail)"))
             }
         }
     }

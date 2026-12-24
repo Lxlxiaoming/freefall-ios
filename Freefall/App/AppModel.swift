@@ -62,10 +62,28 @@ final class AppModel: ObservableObject {
 
     // In-app brain (local mode)
     @Published var brainMode: String { didSet { UserDefaults.standard.set(brainMode, forKey: "ff.brainMode") } }
-    @Published var llmBaseURL: String { didSet { UserDefaults.standard.set(llmBaseURL, forKey: "ff.llm.url") } }
+    @Published var llmBaseURL: String {
+        didSet {
+            UserDefaults.standard.set(llmBaseURL, forKey: "ff.llm.url")
+            if ModelKeyStore.origin(oldValue) != ModelKeyStore.origin(llmBaseURL) {
+                cancelAgent()
+                localHistory.removeAll()
+                llmKey = ""
+                keyChanged = false
+                loadModelKey()
+            }
+        }
+    }
     @Published var llmModel: String { didSet { UserDefaults.standard.set(llmModel, forKey: "ff.llm.model") } }
-    @Published var llmKey: String { didSet { UserDefaults.standard.set(llmKey, forKey: "ff.llm.key") } }
+    @Published var llmKey = "" { didSet { keyChanged = true } }
+    private var keyChanged = false
+    @Published private(set) var keyWarning = ""
+    var usesOpenAI: Bool { ModelKeyStore.origin(llmBaseURL) == "https://api.openai.com" }
+    var missingOpenAIKey: Bool { usesOpenAI && llmKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @Published var localBusy: Bool = false
+    @Published private(set) var agentTask: Task<Void, Never>?
+    private var sessionID = UUID()
+    private var authorizing = false
     private var localHistory: [LocalTurn] = []
 
     // Setup wizard + system automation (Poki-style)
@@ -83,7 +101,8 @@ final class AppModel: ObservableObject {
     @Published var wdaOnline: Bool = false
     @Published var inProcessReady: Bool = false
     var automationReady: Bool { brainMode == "local" && (inProcessReady || wdaOnline) }
-    var usesInProcess: Bool { support.usesInProcess }
+    @Published var preferRunner = false
+    var usesInProcess: Bool { support.supportsInProcess && !(support.usesRemotePairingFile && preferRunner) }
     var launcherActive: Bool { launcherState != "idle" }
     var hasPairing: Bool { FileManager.default.fileExists(atPath: pairingFileURL.path) }
     var activeWDA: String { launcherActive && !usesInProcess ? WDAClient.loopback : wdaBase }
@@ -138,22 +157,28 @@ final class AppModel: ObservableObject {
         ttsOn = d.object(forKey: "ff.tts") == nil ? true : d.bool(forKey: "ff.tts")
         brainMode = d.string(forKey: "ff.brainMode") ?? (AutomationSupport.current.usesRemotePairingFile ? "local" : "remote")
         llmBaseURL = d.string(forKey: "ff.llm.url") ?? "https://api.openai.com/v1"
-        llmModel = d.string(forKey: "ff.llm.model") ?? "gpt-4o-mini"
-        llmKey = d.string(forKey: "ff.llm.key") ?? ""
+        llmModel = d.string(forKey: "ff.llm.model") ?? "gpt-5.4-mini"
         setupDone = d.bool(forKey: "ff.setupDone")
         wdaBase = d.string(forKey: "ff.wda.url") ?? WDAClient.loopback
         keepAliveOn = d.bool(forKey: "ff.keepAlive")
+        if let old = d.string(forKey: "ff.llm.key"), !old.isEmpty {
+            llmKey = old
+            keyChanged = true
+            saveModelKey()
+        } else {
+            loadModelKey()
+        }
+        d.removeObject(forKey: "ff.llm.key")
         speech.onPartial = { [weak self] t in self?.speechPartial = t }
         speech.onRunning = { [weak self] on in
             self?.speechOn = on
             if !on { self?.speechPartial = "" }
         }
+        speech.onError = { [weak self] message in self?.report(message) }
         speech.onFinal = { [weak self] text in
-            guard let self = self else { return }
-            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty { return }
-            self.feed.append(FeedItem(kind: .user, text: t))
-            if self.automationReady { self.runAgent(t) } else { self.askLocal(t) }
+            guard let self, self.brainMode == "local" else { return }
+            self.feed.append(FeedItem(kind: .user, text: text))
+            self.submitLocal(text)
         }
         if keepAliveOn { KeepAlive.shared.start() }
         // Identity changed: drop pairing data produced under the old host name.
@@ -175,9 +200,35 @@ final class AppModel: ObservableObject {
 
     // MARK: - Connection
 
+    private func loadModelKey() {
+        keyWarning = ""
+        guard ModelKeyStore.origin(llmBaseURL) != nil else { return }
+        do {
+            llmKey = try ModelKeyStore.load(for: llmBaseURL)
+            keyChanged = false
+        } catch { keyWarning = error.localizedDescription }
+    }
+
+    func saveModelKey() {
+        guard keyChanged else { return }
+        do {
+            try ModelKeyStore.save(llmKey.trimmingCharacters(in: .whitespacesAndNewlines), for: llmBaseURL)
+            keyChanged = false
+            keyWarning = ""
+        } catch {
+            keyWarning = "密钥未保存，只能在本次会话使用。\(error.localizedDescription)"
+        }
+    }
+
+    private func report(_ message: String) {
+        lastError = message
+        feed.append(FeedItem(kind: .system, text: message))
+    }
+
     func connect() {
         if brainMode == "local" {
             lastError = ""
+            saveModelKey()
             disconnect()
             phase = .ready
             brainName = "本机 Brain"
@@ -196,6 +247,8 @@ final class AppModel: ObservableObject {
     }
 
     func disconnect() {
+        speech.stop()
+        cancelAgent()
         if mic.running { mic.stop() }
         micOn = false
         socket.close()
@@ -241,17 +294,40 @@ final class AppModel: ObservableObject {
 
     func sendDraft() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, !localBusy, !speechOn else { return }
         draft = ""
         feed.append(FeedItem(kind: .user, text: text))
         if brainMode == "local" {
-            if automationReady { runAgent(text) } else { askLocal(text) }
+            submitLocal(text)
             return
         }
         send("input.text.append", ["text": .string(text)])
     }
 
     // MARK: - In-app brain
+
+    private func submitLocal(_ text: String) {
+        guard !localBusy else { report("上一条任务还在执行，请稍后再试。"); return }
+        if let command = LocalCommand(text) {
+            guard automationReady else {
+                report("已收到指令。当前为 GUIDE，请先在「设置 → 系统自动化」启用控制。测试返回主屏幕无需 API Key。")
+                return
+            }
+            runDirect(command)
+            return
+        }
+        let address = llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ModelKeyStore.origin(address) != nil, !address.contains("?"), !address.contains("#"),
+              !llmModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            report("请在设置里检查模型接口地址与模型名。")
+            return
+        }
+        guard !missingOpenAIKey else {
+            report("已收到文字。请在「设置 → 本机 Brain 模型」填写 OpenAI API Key 后重试。")
+            return
+        }
+        if automationReady { runAgent(text) } else { askLocal(text) }
+    }
 
     private func askLocal(_ text: String) {
         guard !localBusy else { lastError = "上一条还在生成，稍等…"; return }
@@ -267,10 +343,13 @@ final class AppModel: ObservableObject {
         let img = preview?.jpegData(compressionQuality: 0.72)
         let canvas = previewAspect
         let hist = localHistory
-        Task { @MainActor in
+        agentTask = Task { @MainActor in
+            defer {
+                if !Task.isCancelled { localBusy = false; agentTask = nil }
+            }
             do {
                 let reply = try await LocalBrain.shared.chat(config: cfg, history: hist, userText: text, image: img, canvas: canvas)
-                localBusy = false
+                try Task.checkCancellation()
                 localHistory.append(LocalTurn(role: "user", text: text))
                 if !reply.say.isEmpty {
                     localHistory.append(LocalTurn(role: "assistant", text: reply.say))
@@ -282,9 +361,8 @@ final class AppModel: ObservableObject {
                 }
                 if !reply.draw.isEmpty { applyLocalDraw(reply.draw) }
             } catch {
-                localBusy = false
-                lastError = "本机 Brain 出错：\(error.localizedDescription)"
-                feed.append(FeedItem(kind: .system, text: lastError))
+                guard !Task.isCancelled else { return }
+                report("本机 Brain 出错。\(cfg.safeError(error))")
             }
         }
     }
@@ -306,8 +384,10 @@ final class AppModel: ObservableObject {
     func toggleMic() {
         if brainMode == "local" {
             if speech.running {
-                speech.stop()
+                speech.submit()
             } else {
+                guard !localBusy else { return }
+                if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
                 lastError = ""
                 speechPartial = ""
                 speech.start()
@@ -320,6 +400,8 @@ final class AppModel: ObservableObject {
             startLive()
         }
     }
+
+    func cancelSpeech() { speech.stop() }
 
     func startLive() {
         guard case .ready = phase else { return }
@@ -538,6 +620,7 @@ final class AppModel: ObservableObject {
     // MARK: - System automation (WDA-driven agent loop)
 
     func disconnectWDA() {
+        cancelAgent()
         wantsWDA = false
         probe?.cancel()
         probe = nil
@@ -617,7 +700,7 @@ final class AppModel: ObservableObject {
     }
 
     func beginPairing() {
-        guard usesInProcess else { wdaInfo = "此系统需要已授权的 WDA 服务。"; return }
+        guard support.supportsOnDevicePairing else { wdaInfo = "此系统需从电脑导入远程配对记录。"; return }
         pairingPIN = ""
         pairingOn = true
         pairingStep = "starting"
@@ -712,9 +795,9 @@ final class AppModel: ObservableObject {
     }
 
     func startAutomationLauncher() {
-        guard brainMode == "local", !launcherActive else { return }
+        guard brainMode == "local", !launcherActive, !localBusy else { return }
         guard hasPairing else {
-            wdaInfo = usesInProcess ? "请先配对这台 iPhone。" : "请导入远程配对文件，或直接连接已运行的 WDA。"
+            wdaInfo = support.supportsOnDevicePairing ? "请先配对这台 iPhone。" : "请导入远程配对文件，或直接连接已运行的 WDA。"
             return
         }
         disconnectWDA()
@@ -729,8 +812,8 @@ final class AppModel: ObservableObject {
             } else if !self.usesInProcess {
                 self.disconnectWDA()
                 self.wdaInfo = st.fix.isEmpty ? "正在启动本机 Runner…" : st.fix
-            } else if st.isFailed && !st.fix.isEmpty {
-                self.wdaInfo = st.fix
+            } else {
+                self.wdaInfo = !st.fix.isEmpty ? st.fix : (st.isFailed ? "启动失败，请检查配对和本地回环。" : "正在连接设备并挂载镜像…")
             }
         }
         preparing = Task { @MainActor in
@@ -761,17 +844,34 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func useMountedImage() {
+        guard support.usesRemotePairingFile, usesInProcess, !launcherActive,
+              brainMode == "local", !localBusy else { return }
+        disconnectWDA()
+        launcherState = "mounted"
+        prepareInProcess()
+    }
+
     func prepareInProcess() {
-        guard usesInProcess else { return }
+        guard launcherActive, usesInProcess, !authorizing, !inProcessReady else { return }
+        authorizing = true
+        let session = sessionID
         wdaInfo = "请求系统授权 UI 自动化…（若弹出提示请点允许）"
         Task { @MainActor in
+            guard self.sessionID == session else { return }
             let r = await InProcessDriver.shared.prepare()
+            guard self.sessionID == session else { return }
+            self.authorizing = false
             self.inProcessReady = r.ok
             self.wdaInfo = r.info
+            if !r.ok && self.launcherState == "mounted" { self.launcherState = "idle" }
         }
     }
 
     func stopAutomationLauncher() {
+        sessionID = UUID()
+        authorizing = false
+        if usesInProcess && launcherActive { InProcessDriver.shared.close() }
         preparing?.cancel()
         preparing = nil
         disconnectWDA()
@@ -789,6 +889,35 @@ final class AppModel: ObservableObject {
         checkWDA()
     }
 
+    func cancelAgent() {
+        guard let task = agentTask else { return }
+        task.cancel()
+        agentTask = nil
+        localBusy = false
+        report("任务已停止。已经发出的操作无法撤回。")
+    }
+
+    private func runDirect(_ command: LocalCommand) {
+        let driver: ScreenDriver = inProcessReady ? InProcessDriver.shared : WDAClient(baseURL: activeWDA)
+        localBusy = true
+        agentTask = Task { @MainActor in
+            defer {
+                if !Task.isCancelled { localBusy = false; agentTask = nil }
+            }
+            guard !Task.isCancelled, automationReady else { return }
+            do {
+                switch command {
+                case .home: try await driver.pressButton("home")
+                }
+                guard !Task.isCancelled else { return }
+                feed.append(FeedItem(kind: .system, text: "已发送主屏幕按键。未截图，未调用模型。"))
+            } catch {
+                guard !Task.isCancelled else { return }
+                report("主屏幕按键失败，请在设置中检查系统自动化。\(error.localizedDescription)")
+            }
+        }
+    }
+
     private func runAgent(_ text: String) {
         guard !localBusy else { lastError = "上一条还在执行，稍等…"; return }
         let cfg = LocalBrainConfig(baseURL: llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -803,57 +932,71 @@ final class AppModel: ObservableObject {
         let driver: ScreenDriver = inProcessReady ? InProcessDriver.shared : WDAClient(baseURL: activeWDA)
         let screen = UIScreen.main.bounds.size
         let hist = localHistory
-        Task { @MainActor in
+        agentTask = Task { @MainActor in
+            defer {
+                if !Task.isCancelled { localBusy = false; agentTask = nil }
+            }
             var messages: [[String: Any]] = [["role": "system", "content": AgentBrain.systemPrompt()]]
             for t in hist.suffix(8) { messages.append(["role": t.role, "content": t.text]) }
             messages.append(["role": "user", "content": text])
             var finalSay = ""
             do {
                 for step in 0..<12 {
+                    try Task.checkCancellation()
                     let png: Data
                     do {
                         png = try await driver.screenshot()
                     } catch {
-                        if !self.inProcessReady {
+                        guard !Task.isCancelled else { return }
+                        if self.inProcessReady {
+                            self.inProcessReady = false
+                            self.wdaInfo = "本机截图失败，请停止控制后重新启动。"
+                        } else {
                             self.wdaOnline = false
                             self.wdaInfo = "WDA 截图失败，请检查服务后重新连接。"
                         }
                         throw error
                     }
+                    try Task.checkCancellation()
                     guard let jpg = AgentBrain.shrink(png) else { throw WDError.message("截图解码失败") }
                     let b64 = jpg.base64EncodedString()
                     let textPart: [String: Any] = ["type": "text", "text": "第 \(step + 1) 步 · 当前屏幕截图（屏幕 \(Int(screen.width))×\(Int(screen.height)) pt）"]
                     let imgPart: [String: Any] = ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(b64)"]]
                     messages.append(["role": "user", "content": [textPart, imgPart]])
                     let msg = try await AgentBrain.complete(config: cfg, messages: messages)
+                    try Task.checkCancellation()
                     if let c = msg["content"] as? String, !c.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         finalSay = c
                         feed.append(FeedItem(kind: .assistant, text: c))
                         speak(c)
                     }
-                    guard let calls = msg["tool_calls"] as? [[String: Any]], !calls.isEmpty else { break }
+                    guard let calls = msg["tool_calls"] as? [[String: Any]], !calls.isEmpty else {
+                        if step == 0 { report("模型没有发出操作指令。请确认所选模型支持图片输入和工具调用。") }
+                        break
+                    }
                     let assistant: [String: Any] = ["role": "assistant", "content": msg["content"] ?? NSNull(), "tool_calls": calls]
                     messages.append(assistant)
                     var finished = false
                     for c in calls {
+                        try Task.checkCancellation()
                         let id = c["id"] as? String ?? ""
                         let fn = c["function"] as? [String: Any] ?? [:]
                         let name = fn["name"] as? String ?? ""
                         let args = fn["arguments"] as? String ?? "{}"
                         let result = await AgentBrain.execute(name: name, argsJSON: args, driver: driver, screen: screen)
+                        try Task.checkCancellation()
+                        if result.hasPrefix("error:") { throw WDError.message("\(name) 执行失败。\(result)") }
                         messages.append(["role": "tool", "tool_call_id": id, "content": result])
-                        if name == "done" { finished = true }
+                        if name == "done" { finished = true; break }
                     }
                     if finished { break }
                 }
-                localBusy = false
                 localHistory.append(LocalTurn(role: "user", text: text))
                 if !finalSay.isEmpty { localHistory.append(LocalTurn(role: "assistant", text: finalSay)) }
                 if localHistory.count > 24 { localHistory.removeFirst(localHistory.count - 24) }
             } catch {
-                localBusy = false
-                lastError = "自动化出错：\(error.localizedDescription)"
-                feed.append(FeedItem(kind: .system, text: lastError))
+                guard !Task.isCancelled else { return }
+                report("自动化出错。\(cfg.safeError(error))")
             }
         }
     }

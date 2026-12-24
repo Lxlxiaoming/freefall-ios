@@ -3,16 +3,27 @@ import Foundation
 @main
 struct CompatibilityChecks {
     static func main() async throws {
-        for (major, minor, cryptex, inProcess) in [
+        SpeechTurnChecks.run()
+        precondition(LocalCommand(" 返回主屏幕。") == .home)
+        precondition(LocalCommand("回到桌面") == .home)
+        for text in ["", "不要返回主屏幕", "返回主屏幕？", "先返回主屏幕然后打开微信", "怎么返回主屏幕"] {
+            precondition(LocalCommand(text) == nil)
+        }
+        precondition(ModelKeyStore.origin("https://api.openai.com/v1") == "https://api.openai.com")
+        precondition(ModelKeyStore.origin("https://api.openai.com@other.test/v1") == nil)
+        precondition(ModelKeyStore.origin("http://localhost:8888/v1") == "http://localhost:8888")
+        print("PASS exact local home command and API key endpoint isolation")
+        for (major, minor, cryptex, onDevicePairing) in [
             (18, 5, false, false), (26, 3, false, false), (26, 4, true, false),
             (26, 5, true, false), (26, 6, true, false), (27, 0, true, true)
         ] {
             let support = AutomationSupport(version: .init(majorVersion: major, minorVersion: minor, patchVersion: 1))
             let layout = DeveloperDiskImage.Layout(for: support)
-            precondition(support.usesInProcess == inProcess)
-            precondition(support.usesRemotePairingFile == (cryptex && !inProcess))
+            precondition(support.supportsInProcess == cryptex)
+            precondition(support.supportsOnDevicePairing == onDevicePairing)
+            precondition(support.usesRemotePairingFile == (cryptex && !onDevicePairing))
             precondition(layout.files.count == (cryptex ? 5 : 3))
-            print("PASS \(support.versionLabel) · \(layout.rawValue) · \(inProcess ? "in-process" : "WDA")")
+            print("PASS \(support.versionLabel) · \(layout.rawValue) · \(support.supportsInProcess ? "XCTest" : "WDA") · on-device pairing \(onDevicePairing)")
         }
 
         for body in [#"{"value":{"ready":true}}"#, #"{"status":0,"value":{"ready":true}}"#, #"{"ready":true}"#] {

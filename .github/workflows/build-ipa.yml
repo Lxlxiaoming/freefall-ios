@@ -47,7 +47,9 @@ jobs:
           set -euo pipefail
           xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
             Freefall/Automation/DeveloperDiskImage.swift Freefall/Automation/WDAClient.swift \
-            Freefall/Automation/RemotePairingRecord.swift Tests/Compatibility.swift \
+            Freefall/Automation/RemotePairingRecord.swift Freefall/Audio/SpeechTurn.swift \
+            Freefall/Brain/ModelKeyStore.swift Freefall/Brain/LocalCommand.swift \
+            Tests/SpeechTurnChecks.swift Tests/Compatibility.swift \
             -o "$RUNNER_TEMP/compatibility-checks"
           "$RUNNER_TEMP/compatibility-checks"
 

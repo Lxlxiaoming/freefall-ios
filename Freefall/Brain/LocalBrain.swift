@@ -7,6 +7,20 @@ struct LocalBrainConfig: Codable {
     var baseURL: String
     var model: String
     var apiKey: String
+
+    func safeError(_ error: Error) -> String {
+        if case let LocalBrainError.http(code, _) = error {
+            switch code {
+            case 401, 403: return "模型接口拒绝授权（HTTP \(code)）。请核对接口、项目权限和 API Key。"
+            case 429: return "模型额度不足或请求过于频繁（HTTP 429）。请检查 API 额度或稍后再试。"
+            case 404: return "接口或模型不存在（HTTP 404）。请核对地址和模型名。"
+            case 400: return "请求被拒绝（HTTP 400）。请检查模型是否支持当前输入与工具调用。"
+            default: return "模型接口返回 HTTP \(code)。"
+            }
+        }
+        let message = error.localizedDescription
+        return apiKey.isEmpty ? message : message.replacingOccurrences(of: apiKey, with: "•••")
+    }
 }
 
 struct LocalTurn: Codable {
@@ -70,7 +84,6 @@ final class LocalBrain {
         var body: [String: Any] = [
             "model": config.model,
             "messages": messages,
-            "temperature": 0.5,
         ]
 
         let content = try await post(url: url, apiKey: config.apiKey, body: &body)

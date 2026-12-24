@@ -36,6 +36,7 @@ struct SettingsView: View {
                         SecureField("API Key", text: $model.llmKey)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                        ModelKeyHint()
                         Button("保存并启用本机 Brain") {
                             model.connect()
                             dismiss()
@@ -136,7 +137,10 @@ struct SettingsView: View {
                 }
                 Section {
                     Button("清空对话") { model.clearFeed() }
-                    Button("断开连接", role: .destructive) { model.disconnect() }
+                    Button("断开连接", role: .destructive) {
+                        if model.launcherActive { model.stopAutomationLauncher() } else { model.disconnectWDA() }
+                        model.disconnect()
+                    }
                 }
                 Section("关于") {
                     Text("Freefall for iOS \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · 社区客户端")
@@ -154,6 +158,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .onDisappear { model.saveModelKey() }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
     }
@@ -165,5 +170,26 @@ struct SettingsView: View {
         case .ready: return model.brainMode == "local" ? "本机 Brain 就绪" : "已连接"
         case .failed(let e): return "失败：\(e)"
         }
+    }
+}
+
+struct ModelKeyHint: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if model.usesOpenAI {
+                if model.missingOpenAIKey {
+                    Link("前往 OpenAI 创建 API Key", destination: URL(string: "https://platform.openai.com/api-keys")!)
+                    Text("API 与 ChatGPT 订阅分开计费。未填密钥也可以测试听写和本机主屏幕按键。")
+                }
+                if model.llmModel == "gpt-4o-mini" {
+                    Button("切换到 gpt-5.4-mini") { model.llmModel = "gpt-5.4-mini" }
+                        .buttonStyle(.bordered)
+                }
+            }
+            Text("密钥按接口保存在本机钥匙串。只填写可信服务的专用密钥。")
+            if !model.keyWarning.isEmpty { Text(model.keyWarning).foregroundStyle(.orange) }
+        }
+        .font(.footnote)
     }
 }

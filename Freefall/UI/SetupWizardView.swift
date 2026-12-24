@@ -19,13 +19,13 @@ struct SetupWizardView: View {
         return [
             WizardStep(icon: "brain.head.profile", title: "连接模型",
                        lead: "选择本机 Brain 使用模型接口，或连接自己部署的远程 Brain。",
-                       bullets: ["本机模式支持 OpenAI 兼容的 Chat Completions 接口。", "只使用对话和应用内标注时，无需配置 WDA。"],
+                       bullets: ["本机模式支持 OpenAI 兼容的 Chat Completions 接口。", "可以先跳过 API Key。在主页点麦克风测试听写，键盘上的麦克风只会填写当前输入框。"],
                        buttonTitle: nil, action: "chooseBrain"),
             WizardStep(icon: "hand.tap.fill", title: "按需开启自动化",
-                       lead: "\(model.support.versionLabel) 使用 WebDriverAgent（WDA）。点「完成」即可开始使用。",
-                       bullets: ["需要跨 App 操作时，在「设置 → 本机 Brain → 系统自动化」连接已运行的 WDA。",
-                                 "也可从电脑导入这台 iPhone 的远程配对文件，启动已安装的 WDA Runner。免电脑配对仅适用于 iOS 27 及以上。",
-                                 "AGENT 模式会将屏幕截图发送给所选模型。仅在信任该服务时连接。"],
+                       lead: "\(model.support.versionLabel) 初始为 GUIDE。启用本机控制后，主页会显示 AGENT。",
+                       bullets: ["点「完成」，再到「设置 → 系统自动化」导入 Windows 生成的远程配对文件，启动本机控制。也可连接已有的 WDA。",
+                                 "在 AGENT 模式说「返回主屏幕」可单独测试手机控制，无需 API Key。",
+                                 "其他 AI 任务会将全屏截图发送给所选模型。请只连接可信的服务。"],
                        buttonTitle: nil, action: "finish")
         ]
     }
@@ -191,6 +191,9 @@ struct SetupWizardView: View {
                 }
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .padding(12).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                if model.brainMode == "local" {
+                    ModelKeyHint().foregroundStyle(.white)
+                }
             }
         }
     }

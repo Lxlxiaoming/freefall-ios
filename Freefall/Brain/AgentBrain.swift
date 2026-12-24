@@ -58,22 +58,19 @@ final class AgentBrain {
         if !config.apiKey.isEmpty {
             req.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
         }
-        var body: [String: Any] = [
+        let body: [String: Any] = [
             "model": config.model,
             "messages": messages,
             "tools": tools(),
             "tool_choice": "auto",
-            "temperature": 0.2,
+            "stream": false,
         ]
-        // Some endpoints reject `tools` + stream defaults; keep it simple and non-streaming.
-        _ = body
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await URLSession.shared.data(for: req)
         let http = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         if http >= 400 || obj["error"] != nil {
-            let msg = ((obj["error"] as? [String: Any])?["message"] as? String) ?? "模型返回 HTTP \(http)"
-            throw WDError.message(msg)
+            throw LocalBrainError.http(http, "")
         }
         let choices = obj["choices"] as? [[String: Any]] ?? []
         guard let first = choices.first, let msg = first["message"] as? [String: Any] else {

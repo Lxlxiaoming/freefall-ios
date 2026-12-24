@@ -6,8 +6,10 @@ struct AutomationSupport {
     let version: OperatingSystemVersion
     static let current = Self(version: ProcessInfo.processInfo.operatingSystemVersion)
     var usesCryptex: Bool { (version.majorVersion, version.minorVersion) >= (26, 4) }
-    var usesInProcess: Bool { version.majorVersion >= 27 }
-    var usesRemotePairingFile: Bool { usesCryptex && !usesInProcess }
+    // Importing a computer's record and opening an XCTest session are independent.
+    var supportsOnDevicePairing: Bool { version.majorVersion >= 27 }
+    var supportsInProcess: Bool { usesCryptex }
+    var usesRemotePairingFile: Bool { usesCryptex && !supportsOnDevicePairing }
     var versionLabel: String { "iOS \(version.majorVersion).\(version.minorVersion)" }
 }
 

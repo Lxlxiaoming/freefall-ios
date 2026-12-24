@@ -1,0 +1,72 @@
+name: Build unsigned Freefall IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare XcodeGen and the arm64 launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          if ! command -v xcodegen >/dev/null; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+          bash scripts/fetch-launcher.sh
+          echo '9b68d744be24e5a2ad97f22010beda927beb62b505f4d41b875a859105ff2dcc  /tmp/libpoki_launcher.a.gz' | shasum -a 256 -c -
+          xcodegen generate
+
+      - name: Build Release for iPhone without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project Freefall.xcodeproj -scheme Freefall \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO SWIFT_VERSION=5.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Validate and package Payload/Freefall.app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Freefall.app"
+          plutil -lint "$app/Info.plist"
+          exe="$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          test "$exe" = Freefall
+          test -x "$app/$exe"
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          xcrun lipo "$app/$exe" -verify_arch arm64
+          if codesign -d "$app" 2>/dev/null; then
+            echo "::error::Unexpected signature in the app"
+            exit 1
+          fi
+          mkdir Payload
+          ditto --norsrc "$app" Payload/Freefall.app
+          /usr/bin/zip -q -r -y Freefall.ipa Payload
+          unzip -tq Freefall.ipa
+          shasum -a 256 Freefall.ipa | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the unsigned IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Freefall-unsigned
+          path: Freefall.ipa
+          if-no-files-found: error
+          compression-level: 0

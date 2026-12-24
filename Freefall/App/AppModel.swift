@@ -70,11 +70,23 @@ final class AppModel: ObservableObject {
 
     // Setup wizard + system automation (Poki-style)
     @Published var setupDone: Bool { didSet { UserDefaults.standard.set(setupDone, forKey: "ff.setupDone") } }
-    @Published var wdaBase: String { didSet { UserDefaults.standard.set(wdaBase, forKey: "ff.wda.url") } }
+    @Published var wdaBase: String {
+        didSet {
+            UserDefaults.standard.set(wdaBase, forKey: "ff.wda.url")
+            if oldValue != wdaBase { disconnectWDA() }
+        }
+    }
+    private var probe: Task<Void, Never>?
+    private var preparing: Task<Void, Never>?
+    private var wantsWDA = false
+    let support = AutomationSupport.current
     @Published var wdaOnline: Bool = false
     @Published var inProcessReady: Bool = false
-    var automationReady: Bool { inProcessReady || wdaOnline }
-    var usesInProcess: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 }
+    var automationReady: Bool { brainMode == "local" && (inProcessReady || wdaOnline) }
+    var usesInProcess: Bool { support.usesInProcess }
+    var launcherActive: Bool { launcherState != "idle" }
+    var hasPairing: Bool { FileManager.default.fileExists(atPath: pairingFileURL.path) }
+    var activeWDA: String { launcherActive && !usesInProcess ? WDAClient.loopback : wdaBase }
     @Published var wdaInfo: String = ""
     @Published var speechOn: Bool = false
     @Published var speechPartial: String = ""
@@ -124,12 +136,12 @@ final class AppModel: ObservableObject {
         urlText = d.string(forKey: "ff.url") ?? "ws://127.0.0.1:8765/v1/session"
         tokenText = d.string(forKey: "ff.token") ?? ""
         ttsOn = d.object(forKey: "ff.tts") == nil ? true : d.bool(forKey: "ff.tts")
-        brainMode = d.string(forKey: "ff.brainMode") ?? "remote"
+        brainMode = d.string(forKey: "ff.brainMode") ?? (AutomationSupport.current.usesRemotePairingFile ? "local" : "remote")
         llmBaseURL = d.string(forKey: "ff.llm.url") ?? "https://api.openai.com/v1"
         llmModel = d.string(forKey: "ff.llm.model") ?? "gpt-4o-mini"
         llmKey = d.string(forKey: "ff.llm.key") ?? ""
         setupDone = d.bool(forKey: "ff.setupDone")
-        wdaBase = d.string(forKey: "ff.wda.url") ?? "http://127.0.0.1:8100"
+        wdaBase = d.string(forKey: "ff.wda.url") ?? WDAClient.loopback
         keepAliveOn = d.bool(forKey: "ff.keepAlive")
         speech.onPartial = { [weak self] t in self?.speechPartial = t }
         speech.onRunning = { [weak self] on in
@@ -171,7 +183,7 @@ final class AppModel: ObservableObject {
             brainName = "本机 Brain"
             brainModel = llmModel
             modeName = "guide"
-            checkWDA()
+            if !support.usesRemotePairingFile || wantsWDA { checkWDA() }
             return
         }
         guard let url = URL(string: urlText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
@@ -525,20 +537,71 @@ final class AppModel: ObservableObject {
 
     // MARK: - System automation (WDA-driven agent loop)
 
+    func disconnectWDA() {
+        wantsWDA = false
+        probe?.cancel()
+        probe = nil
+        wdaOnline = false
+        wdaInfo = ""
+    }
+
     func checkWDA() {
-        let base = wdaBase
-        wdaInfo = "检测中…"
-        Task { @MainActor in
-            let st = await WDAClient(baseURL: base).status()
-            wdaOnline = st.ok
-            wdaInfo = st.info
+        wantsWDA = true
+        probe?.cancel()
+        wdaOnline = false
+        wdaInfo = "正在检测 WDA…"
+        let base = activeWDA
+        probe = Task { @MainActor in
+            let result = await WDAClient(baseURL: base).status()
+            guard !Task.isCancelled, base == self.activeWDA else { return }
+            self.wdaOnline = result.ok
+            self.wdaInfo = result.info
         }
     }
 
-    /// Re-probe the automation endpoint when the app returns to the foreground.
     private var docsDir: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
-    var pairingFileURL: URL { docsDir.appendingPathComponent("pairing.plist") }
-    var ddiDirURL: URL { docsDir.appendingPathComponent("ddi") }
+    var pairingFileURL: URL {
+        guard support.usesRemotePairingFile else { return docsDir.appendingPathComponent("pairing.plist") }
+        return URL.applicationSupportDirectory.appendingPathComponent("FreefallPairing/record.plist")
+    }
+    var ddiDirURL: URL { URL.cachesDirectory.appendingPathComponent("FreefallDDI") }
+
+    func importPairing(from url: URL) {
+        guard support.usesRemotePairingFile, !launcherActive, !hasPairing else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard info.isRegularFile == true, let size = info.fileSize, size <= RemotePairingRecord.sizeLimit else {
+                wdaInfo = "请选择这台 iPhone 的远程配对 plist 文件。"
+                return
+            }
+            let bytes = try Data(contentsOf: url)
+            guard RemotePairingRecord.accepts(bytes) else {
+                wdaInfo = "文件格式不符。需要 RPPairing 远程配对记录，普通 USB 配对文件不适用。"
+                return
+            }
+            var folder = pairingFileURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var options = URLResourceValues()
+            options.isExcludedFromBackup = true
+            try folder.setResourceValues(options)
+            try bytes.write(to: pairingFileURL, options: [.atomic, .completeFileProtection])
+            wdaInfo = "配对记录已保存在本机，启动 Runner 时会验证配对。"
+        } catch {
+            wdaInfo = "导入失败，请确认文件已下载到手机且可以读取。"
+        }
+    }
+
+    func removeImportedPairing() {
+        guard support.usesRemotePairingFile, !launcherActive else { return }
+        do {
+            try FileManager.default.removeItem(at: pairingFileURL)
+            wdaInfo = "已移除 Freefall 中的配对副本。"
+        } catch {
+            wdaInfo = "无法移除本机记录，请重试。"
+        }
+    }
 
     private func notify(_ title: String, _ body: String) {
         let c = UNMutableNotificationContent()
@@ -554,6 +617,7 @@ final class AppModel: ObservableObject {
     }
 
     func beginPairing() {
+        guard usesInProcess else { wdaInfo = "此系统需要已授权的 WDA 服务。"; return }
         pairingPIN = ""
         pairingOn = true
         pairingStep = "starting"
@@ -648,44 +712,57 @@ final class AppModel: ObservableObject {
     }
 
     func startAutomationLauncher() {
-        guard brainMode == "local" else { return }
-        if !FileManager.default.fileExists(atPath: pairingFileURL.path) {
-            wdaInfo = "还没有配对文件：先点「配对这台 iPhone」"
+        guard brainMode == "local", !launcherActive else { return }
+        guard hasPairing else {
+            wdaInfo = usesInProcess ? "请先配对这台 iPhone。" : "请导入远程配对文件，或直接连接已运行的 WDA。"
             return
         }
+        disconnectWDA()
+        launcherState = "preparing"
+        launcherDetail = ""
         launcher.onEvent = { [weak self] st in
-            guard let self = self else { return }
+            guard let self, self.launcherActive else { return }
             self.launcherState = st.state
             self.launcherDetail = st.detail
             if st.isRunning {
                 if self.usesInProcess { self.prepareInProcess() } else { self.checkWDA() }
+            } else if !self.usesInProcess {
+                self.disconnectWDA()
+                self.wdaInfo = st.fix.isEmpty ? "正在启动本机 Runner…" : st.fix
+            } else if st.isFailed && !st.fix.isEmpty {
+                self.wdaInfo = st.fix
             }
-            if st.isFailed && !st.fix.isEmpty { self.wdaInfo = st.fix }
         }
-        Task { @MainActor in
+        preparing = Task { @MainActor in
             do {
-                wdaInfo = "准备开发者镜像（DDI）…"
-                _ = try await DeveloperDiskImage.ensure(in: self.ddiDirURL) { t in
-                    DispatchQueue.main.async { self.wdaInfo = t }
+                wdaInfo = "正在校验开发者镜像…"
+                let imageDir = try await DeveloperDiskImage.ensure(in: self.ddiDirURL) { [weak self] text in
+                    Task { @MainActor in
+                        if self?.launcherState == "preparing" { self?.wdaInfo = text }
+                    }
                 }
-                self.wdaInfo = "DDI 已就绪，正在启动自动化服务…"
+                try Task.checkCancellation()
                 var cfg = LauncherConfig()
                 cfg.pairingFile = self.pairingFileURL.path
-                cfg.ddiDir = self.ddiDirURL.path
+                cfg.ddiDir = imageDir.path
                 cfg.inProcess = self.usesInProcess
                 if self.launcher.start(cfg) {
                     self.launcherState = "starting"
-                    self.wdaInfo = "自动化服务启动中…"
+                    self.wdaInfo = "镜像已校验，启动自动化服务中…"
                 } else {
+                    self.stopAutomationLauncher()
                     self.wdaInfo = "启动器创建失败"
                 }
             } catch {
-                self.wdaInfo = "DDI 失败：" + error.localizedDescription
+                guard !Task.isCancelled else { return }
+                self.launcherState = "idle"
+                self.wdaInfo = "开发者镜像准备失败 · " + error.localizedDescription
             }
         }
     }
 
     func prepareInProcess() {
+        guard usesInProcess else { return }
         wdaInfo = "请求系统授权 UI 自动化…（若弹出提示请点允许）"
         Task { @MainActor in
             let r = await InProcessDriver.shared.prepare()
@@ -695,6 +772,10 @@ final class AppModel: ObservableObject {
     }
 
     func stopAutomationLauncher() {
+        preparing?.cancel()
+        preparing = nil
+        disconnectWDA()
+        launcher.onEvent = nil
         launcher.stopLauncher()
         launcherState = "idle"
         launcherDetail = ""
@@ -704,14 +785,8 @@ final class AppModel: ObservableObject {
     }
 
     func autoCheckWDA() {
-        guard brainMode == "local", !wdaBase.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        if wdaOnline { return }
-        let base = wdaBase
-        Task { @MainActor in
-            let st = await WDAClient(baseURL: base).status()
-            wdaOnline = st.ok
-            wdaInfo = st.info
-        }
+        guard brainMode == "local", wantsWDA, !inProcessReady, !localBusy else { return }
+        checkWDA()
     }
 
     private func runAgent(_ text: String) {
@@ -725,7 +800,7 @@ final class AppModel: ObservableObject {
         }
         localBusy = true
         lastError = ""
-        let driver: ScreenDriver = inProcessReady ? InProcessDriver.shared : WDAClient(baseURL: wdaBase)
+        let driver: ScreenDriver = inProcessReady ? InProcessDriver.shared : WDAClient(baseURL: activeWDA)
         let screen = UIScreen.main.bounds.size
         let hist = localHistory
         Task { @MainActor in
@@ -735,7 +810,16 @@ final class AppModel: ObservableObject {
             var finalSay = ""
             do {
                 for step in 0..<12 {
-                    let png = try await driver.screenshot()
+                    let png: Data
+                    do {
+                        png = try await driver.screenshot()
+                    } catch {
+                        if !self.inProcessReady {
+                            self.wdaOnline = false
+                            self.wdaInfo = "WDA 截图失败，请检查服务后重新连接。"
+                        }
+                        throw error
+                    }
                     guard let jpg = AgentBrain.shrink(png) else { throw WDError.message("截图解码失败") }
                     let b64 = jpg.base64EncodedString()
                     let textPart: [String: Any] = ["type": "text", "text": "第 \(step + 1) 步 · 当前屏幕截图（屏幕 \(Int(screen.width))×\(Int(screen.height)) pt）"]

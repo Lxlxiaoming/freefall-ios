@@ -21,8 +21,6 @@ jobs:
   iphone:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -34,13 +32,24 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          if ! command -v xcodegen >/dev/null; then
-            brew install xcodegen
-          fi
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
           xcodegen --version
           bash scripts/fetch-launcher.sh
           echo '9b68d744be24e5a2ad97f22010beda927beb62b505f4d41b875a859105ff2dcc  /tmp/libpoki_launcher.a.gz' | shasum -a 256 -c -
           xcodegen generate
+
+      - name: Test iOS 26.5 compatibility logic on macOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+            Freefall/Automation/DeveloperDiskImage.swift Freefall/Automation/WDAClient.swift \
+            Freefall/Automation/RemotePairingRecord.swift Tests/Compatibility.swift \
+            -o "$RUNNER_TEMP/compatibility-checks"
+          "$RUNNER_TEMP/compatibility-checks"
 
       - name: Build Release for iPhone without signing
         shell: bash

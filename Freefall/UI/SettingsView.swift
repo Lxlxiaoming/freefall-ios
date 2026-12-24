@@ -57,69 +57,73 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("系统自动化") {
-                    TextField("自动化端点（WDA），默认 http://127.0.0.1:8100", text: $model.wdaBase)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    HStack {
-                        Text(model.wdaInfo.isEmpty ? "尚未检测" : model.wdaInfo)
-                            .font(.footnote)
-                            .foregroundStyle(model.automationReady ? .green : .secondary)
-                        Spacer()
-                        Button("检测") { model.checkWDA() }
-                    }
-                    Toggle("后台保活（静音音频）", isOn: $model.keepAliveOn)
+                if model.support.usesRemotePairingFile {
+                    RunnerSettings()
+                } else {
+                    Section("系统自动化") {
+                        TextField("自动化端点（WDA），默认 http://127.0.0.1:8100", text: $model.wdaBase)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        HStack {
+                            Text(model.wdaInfo.isEmpty ? "尚未检测" : model.wdaInfo)
+                                .font(.footnote)
+                                .foregroundStyle(model.automationReady ? .green : .secondary)
+                            Spacer()
+                            Button("检测") { model.checkWDA() }
+                        }
+                        Toggle("后台保活（静音音频）", isOn: $model.keepAliveOn)
 
-                    if model.brainMode == "local" {
-                        Divider()
-                        if model.pairingOn {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(model.pairingPIN.isEmpty ? "正在等待系统发起配对…" : "PIN：\(model.pairingPIN)")
-                                    .font(.system(size: 22, weight: .bold, design: .monospaced))
-                                Text("去 设置 → 隐私与安全性 → 开发者模式 → 「与 Nova 配对」，输入上面的 PIN。\n前提：① 已连 Wi‑Fi ② 开发者模式已开启 ③ LocalDevVPN 已连接 ④ 首次配对时允许「本地网络」权限（若没弹过或之前拒绝过：设置 → 隐私与安全性 → 本地网络 → 打开 Freefall）。")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(model.pairingLog.isEmpty ? "" : "状态：\(model.pairingLog)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.orange)
-                                HStack {
-                                    Button("打开设置 App") { model.openSettingsApp() }
-                                        .buttonStyle(.bordered)
-                                    Button("打开 Freefall 设置") { model.openAppSettingsPage() }
-                                        .buttonStyle(.bordered)
-                                    Button("取消配对") { model.cancelPairing() }
-                                        .buttonStyle(.bordered)
+                        if model.brainMode == "local" && model.usesInProcess {
+                            Divider()
+                            if model.pairingOn {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(model.pairingPIN.isEmpty ? "正在等待系统发起配对…" : "PIN：\(model.pairingPIN)")
+                                        .font(.system(size: 22, weight: .bold, design: .monospaced))
+                                    Text("去 设置 → 隐私与安全性 → 开发者模式 → 「与 Nova 配对」，输入上面的 PIN。\n前提：① 已连 Wi‑Fi ② 开发者模式已开启 ③ LocalDevVPN 已连接 ④ 首次配对时允许「本地网络」权限（若没弹过或之前拒绝过：设置 → 隐私与安全性 → 本地网络 → 打开 Freefall）。")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Text(model.pairingLog.isEmpty ? "" : "状态：\(model.pairingLog)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                    HStack {
+                                        Button("打开设置 App") { model.openSettingsApp() }
+                                            .buttonStyle(.bordered)
+                                        Button("打开 Freefall 设置") { model.openAppSettingsPage() }
+                                            .buttonStyle(.bordered)
+                                        Button("取消配对") { model.cancelPairing() }
+                                            .buttonStyle(.bordered)
+                                    }
+                                }
+                            } else {
+                                Button {
+                                    model.beginPairing()
+                                } label: {
+                                    Label("① 配对这台 iPhone（iOS 27 免电脑）", systemImage: "link.badge.plus")
                                 }
                             }
-                        } else {
                             Button {
-                                model.beginPairing()
+                                model.startAutomationLauncher()
                             } label: {
-                                Label("① 配对这台 iPhone（iOS 27 免电脑）", systemImage: "link.badge.plus")
+                                Label("② 启动自动化服务（自动挂载 DDI）", systemImage: "play.circle")
+                            }
+                            Button(role: .destructive) {
+                                model.resetPairingData()
+                            } label: {
+                                Label("重置配对数据（清除配对文件与身份密钥）", systemImage: "trash")
+                            }
+                            if model.launcherState != "idle" {
+                                HStack {
+                                    Text("启动器：\(model.launcherState)\(model.launcherDetail.isEmpty ? "" : " · " + model.launcherDetail)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("停止") { model.stopAutomationLauncher() }
+                                }
                             }
                         }
-                        Button {
-                            model.startAutomationLauncher()
-                        } label: {
-                            Label("② 启动自动化服务（自动挂载 DDI）", systemImage: "play.circle")
-                        }
-                        Button(role: .destructive) {
-                            model.resetPairingData()
-                        } label: {
-                            Label("重置配对数据（清除配对文件与身份密钥）", systemImage: "trash")
-                        }
-                        if model.launcherState != "idle" {
-                            HStack {
-                                Text("启动器：\(model.launcherState)\(model.launcherDetail.isEmpty ? "" : " · " + model.launcherDetail)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button("停止") { model.stopAutomationLauncher() }
-                            }
-                        }
+                        Button("重新运行引导") { model.setupDone = false; dismiss() }
                     }
-                    Button("重新运行引导") { model.setupDone = false; dismiss() }
                 }
                 Section("语音与朗读") {
                     Toggle("朗读回复（系统 TTS）", isOn: $model.ttsOn)
@@ -128,14 +132,14 @@ struct SettingsView: View {
                     LabeledContent("状态", value: statusText)
                     LabeledContent("Brain", value: model.brainName.isEmpty ? "—" : model.brainName)
                     LabeledContent("模型", value: model.brainModel.isEmpty ? "—" : model.brainModel)
-                    LabeledContent("模式", value: "guide（只解释/标注，不代替操作）")
+                    LabeledContent("模式", value: model.automationReady ? "AGENT" : "GUIDE")
                 }
                 Section {
                     Button("清空对话") { model.clearFeed() }
                     Button("断开连接", role: .destructive) { model.disconnect() }
                 }
                 Section("关于") {
-                    Text("Freefall for iOS 1.0.1 · 第三方 iOS 客户端 + 内置本机 Brain，按 Freefall v1 协议实现，与上游 Freefall 项目无隶属关系。")
+                    Text("Freefall for iOS \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · 社区客户端")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -143,6 +147,9 @@ struct SettingsView: View {
                 if newMode == "local" {
                     model.connect()
                 } else {
+                    if model.support.usesRemotePairingFile {
+                        if model.launcherActive { model.stopAutomationLauncher() } else { model.disconnectWDA() }
+                    }
                     model.disconnect()
                 }
             }

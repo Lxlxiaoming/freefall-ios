@@ -2,15 +2,17 @@ import Foundation
 
 enum WDError: LocalizedError {
     case message(String)
+    case unsupportedRoute(String)
     var errorDescription: String? {
-        switch self { case .message(let m): return m }
+        switch self { case .message(let m), .unsupportedRoute(let m): return m }
     }
 }
 
 /// HTTP client for WebDriverAgent (the automation endpoint Poki launches on the phone).
 /// Works with the session-less `/wda/*` routes and the legacy `/screenshot` route.
 final class WDAClient {
-    var baseURL: String
+    static let loopback = "http://127.0.0.1:8100"
+    let baseURL: String
     private let session: URLSession
 
     init(baseURL: String) {
@@ -24,7 +26,7 @@ final class WDAClient {
 
     private func url(_ path: String) -> URL? {
         var b = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if b.isEmpty { b = "http://127.0.0.1:8100" }
+        if b.isEmpty { b = Self.loopback }
         if !b.lowercased().hasPrefix("http") { b = "http://" + b }
         while b.hasSuffix("/") { b.removeLast() }
         return URL(string: b + path)
@@ -39,26 +41,35 @@ final class WDAClient {
         if let body { req.httpBody = try JSONSerialization.data(withJSONObject: body) }
         let (data, resp) = try await session.data(for: req)
         let http = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        let obj = (try? JSONSerialization.jsonObject(with: data)) ?? [:]
-        if let dict = obj as? [String: Any] {
-            if let st = dict["status"] as? Int {
-                if st != 0 {
-                    let msg = (dict["value"] as? [String: Any])?["message"] as? String
-                        ?? (dict["value"] as? String)
-                        ?? "wda status \(st)"
-                    throw WDError.message(msg)
-                }
-                return dict["value"] ?? dict
-            }
+        return try Self.decode(data, http: http)
+    }
+
+    // A W3C response has a value envelope without a JSON Wire status.
+    static func decode(_ data: Data, http: Int) throws -> Any {
+        let obj = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+        let envelope = obj as? [String: Any]
+        let value = envelope?["value"] ?? obj
+        let payload = value as? [String: Any]
+        let status = envelope?["status"] as? Int ?? 0
+        let error = (payload?["error"] as? String) ?? (envelope?["error"] as? String) ?? ""
+        let message = (payload?["message"] as? String) ?? (envelope?["message"] as? String)
+        let reason = message ?? (!error.isEmpty ? error : (status != 0 ? "WDA \(status)" : "HTTP \(http)"))
+        if error == "unknown command" || error == "unknown method" || status == 9 ||
+            ((http == 404 || http == 405) && error.isEmpty && status == 0) {
+            throw WDError.unsupportedRoute(reason)
         }
-        if http >= 400 { throw WDError.message("HTTP \(http)") }
-        return obj
+        guard (200..<300).contains(http), status == 0, error.isEmpty else {
+            throw WDError.message(reason)
+        }
+        if http == 204 { return NSNull() }
+        guard let result = value else { throw WDError.message("WDA 返回的数据无法解析") }
+        return result
     }
 
     func status() async -> (ok: Bool, info: String) {
         do {
             let v = try await send("GET", "/status")
-            let d = v as? [String: Any] ?? [:]
+            guard let d = v as? [String: Any] else { throw WDError.message("WDA 状态格式不正确") }
             let ready = (d["ready"] as? Bool) ?? ((d["state"] as? String) == "success")
             let osv = (d["os"] as? [String: Any])?["version"] as? String ?? ""
             if ready { return (true, osv.isEmpty ? "自动化已就绪（WDA 在线）" : "自动化已就绪 · iOS \(osv)") }
@@ -74,7 +85,7 @@ final class WDAClient {
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost:
-                return "无法连接 \(baseURL)：自动化服务（WDA Runner）没有在运行。\n解决：装好 Poki 并按它的引导把 Runner 启动起来（它监听 8100 并负责保活），再回来点「检测」。"
+                return "无法连接 \(baseURL)。请检查地址并确认 WDA Runner 正在运行。"
             case NSURLErrorNotConnectedToInternet:
                 return "网络不可用"
             case NSURLErrorAppTransportSecurityRequiresSecureConnection:
@@ -98,7 +109,8 @@ final class WDAClient {
     func tap(x: Double, y: Double) async throws {
         do {
             _ = try await send("POST", "/wda/tap", ["x": x, "y": y])
-        } catch {
+        } catch WDError.unsupportedRoute(_) {
+            // A timeout does not tell us whether the original tap was delivered.
             _ = try await send("POST", "/wda/tap/0", ["x": x, "y": y])
         }
     }

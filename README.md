@@ -1,5 +1,15 @@
 # Freefall for iOS（社区 iOS 客户端）
 
+## 此副本的 iOS 26.5 适配（1.5.1，构建号 10）
+
+iOS 26.4 至 26.x 首次引导可直接设置本机或远程 Brain。普通对话、语音及应用内标注均不要求 WDA。下文关于免电脑配对和进程内自动化的说明适用于 iOS 27 及以上。
+
+- 如已有可用的 WebDriverAgent，在「设置」选择「本机 Brain」，填入自己授权的 WDA 地址并点「检测并连接 WDA」。本机默认地址为 `http://127.0.0.1:8100`。
+- 如需从本机启动已安装的兼容 WDA Runner，在「系统自动化」展开对应选项。需要开发者模式、回环连接和电脑为该 iPhone 生成的 RPPairing 文件。请勿分享文件。导入只检查格式，连接时由设备验证。普通 USB 配对文件不适用于这条路径。
+- 进入 AGENT 模式后，自动化任务会向所选模型发送屏幕截图并可能执行操作。只连接自己信任的服务。断开 WDA 或停止本机 Runner 后使用 GUIDE 模式。
+- 内置启动器从 iOS 26.4 开始使用 Cryptex 开发者镜像，按版本隔离缓存并校验各文件。手动 IPA 工作流在 macOS 上运行兼容性测试。实际配对、授权和触控仍需真机验证。
+
+
 [Freefall](https://github.com/walidboulanouar/freefall) 的 iOS 客户端，SwiftUI，无第三方依赖。
 两种模式：
 - **本机 Brain（内置，1.0.1 新增）**：Brain 服务直接跑在 App 里，不依赖任何 Mac / Python / 服务器。填一个 OpenAI 兼容的 Chat Completions 接口地址 + 模型名 + API Key 即可对话，可看到 App 内屏幕预览（多模态模型）并在画面上画标注。

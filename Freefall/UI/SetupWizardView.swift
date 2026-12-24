@@ -14,7 +14,23 @@ struct SetupWizardView: View {
     @EnvironmentObject var model: AppModel
     @State private var step = 0
 
-    private let steps: [WizardStep] = [
+    private var steps: [WizardStep] {
+        guard model.support.usesRemotePairingFile else { return standardSteps }
+        return [
+            WizardStep(icon: "brain.head.profile", title: "连接模型",
+                       lead: "选择本机 Brain 使用模型接口，或连接自己部署的远程 Brain。",
+                       bullets: ["本机模式支持 OpenAI 兼容的 Chat Completions 接口。", "只使用对话和应用内标注时，无需配置 WDA。"],
+                       buttonTitle: nil, action: "chooseBrain"),
+            WizardStep(icon: "hand.tap.fill", title: "按需开启自动化",
+                       lead: "\(model.support.versionLabel) 使用 WebDriverAgent（WDA）。点「完成」即可开始使用。",
+                       bullets: ["需要跨 App 操作时，在「设置 → 本机 Brain → 系统自动化」连接已运行的 WDA。",
+                                 "也可从电脑导入这台 iPhone 的远程配对文件，启动已安装的 WDA Runner。免电脑配对仅适用于 iOS 27 及以上。",
+                                 "AGENT 模式会将屏幕截图发送给所选模型。仅在信任该服务时连接。"],
+                       buttonTitle: nil, action: "finish")
+        ]
+    }
+
+    private let standardSteps: [WizardStep] = [
         WizardStep(icon: "hammer.fill", title: "开发者模式",
                    lead: "打开 iPhone 的开发者模式，这是整条自动化链路的第一把钥匙。",
                    bullets: ["打开「设置 → 隐私与安全性 → 开发者模式」", "打开开关并按提示输入密码、重启 iPhone", "重启后解锁手机，再次确认打开开发者模式"],
@@ -138,6 +154,12 @@ struct SetupWizardView: View {
                     .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .foregroundStyle(.white)
             }
+            if st.action == "chooseBrain" {
+                Picker("运行位置", selection: $model.brainMode) {
+                    Text("本机 Brain").tag("local")
+                    Text("远程 Brain").tag("remote")
+                }.pickerStyle(.segmented)
+            }
             if i == 4 {
                 TextField("http://127.0.0.1:8100", text: $model.wdaBase)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -156,11 +178,16 @@ struct SetupWizardView: View {
                     .tint(.green)
                     .padding(12).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
             }
-            if i == 6 {
+            if i == 6 || st.action == "chooseBrain" {
                 Group {
-                    TextField("接口地址", text: $model.llmBaseURL)
-                    TextField("模型", text: $model.llmModel)
-                    SecureField("API Key", text: $model.llmKey)
+                    if st.action == "chooseBrain" && model.brainMode == "remote" {
+                        TextField("WebSocket 地址", text: $model.urlText)
+                        SecureField("访问令牌（可选）", text: $model.tokenText)
+                    } else {
+                        TextField("接口地址", text: $model.llmBaseURL)
+                        TextField("模型", text: $model.llmModel)
+                        SecureField("API Key", text: $model.llmKey)
+                    }
                 }
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .padding(12).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))

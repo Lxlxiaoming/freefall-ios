@@ -2,13 +2,24 @@ name: Build unsigned Freefall IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Standard GitHub-hosted macOS runner
+        required: true
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-15-intel
+          - macos-26
+          - macos-15
 
 permissions:
   contents: read
 
 jobs:
   iphone:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
